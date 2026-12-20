@@ -10,7 +10,10 @@
 #if __has_include(<pinedra.h>)
 #include <pinedra.h>
 #else
-#include <pinedra_gl.h>
+// Collection's pinedra_gl.h replaces the GL header and conflicts with SDL's
+// GL types. Only the screen-space vertex extension is needed here.
+constexpr GLenum GL_WINDOW_VERTICES_PND = 0x1D105;
+extern "C" void glWindowOriginPND(GLenum origin);
 #endif
 #include <TFE_Jedi/Level/rtexture.h>
 #include <TFE_Settings/settings.h>
