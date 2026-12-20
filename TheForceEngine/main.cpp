@@ -806,8 +806,10 @@ int main(int argc, char* argv[])
 			cursor.nativeInput = true;
 			setMousePos((int)cursor.x, (int)cursor.y);
 		}
-		io.MouseDrawCursor = frontend && cursor.active;
-		if (io.MouseDrawCursor) io.AddMousePosEvent(cursor.x, cursor.y);
+		// Pinedra has no OS pointer. Keep ImGui's software cursor visible
+		// when a real mouse takes over from the stick, too.
+		io.MouseDrawCursor = frontend;
+		if (frontend && cursor.active) io.AddMousePosEvent(cursor.x, cursor.y);
 		if (frontend && cursor.pressed && !imguiClick)
 		{
 			io.AddMouseButtonEvent(0, true);
