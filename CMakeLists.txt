@@ -151,11 +151,8 @@ if(ENABLE_TFE)
 
 	add_subdirectory(TheForceEngine/)
 	if(PINEDRA_SDK)
-		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/port/game.cmake")
-			include("${CMAKE_CURRENT_SOURCE_DIR}/port/game.cmake")
-		else()
-			include("${CMAKE_CURRENT_SOURCE_DIR}/../port/game.cmake")
-		endif()
+		set(TFE_PINEDRA_PORT "${CMAKE_CURRENT_SOURCE_DIR}/port" CACHE PATH "Pinedra platform sources")
+		include("${TFE_PINEDRA_PORT}/game.cmake")
 	endif()
 endif()
 
