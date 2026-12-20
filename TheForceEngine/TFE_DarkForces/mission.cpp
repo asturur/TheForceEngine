@@ -970,7 +970,15 @@ namespace TFE_DarkForces
 
 		if (s_screenBrightnessEnabled)
 		{
-			if (s_screenBrightness < ONE_16)
+			bool paletteFade = s_screenBrightness < ONE_16;
+#ifdef TFE_PINEDRA_GPU
+			const bool simultaneousFlash = s_screenFxEnabled && (s_healthFxLevel || s_shieldFxLevel || s_flashFxLevel);
+			if (paletteFade && !simultaneousFlash && PinedraGpu::setFade(s_screenBrightness))
+			{
+				paletteFade = false;
+			}
+#endif
+			if (paletteFade)
 			{
 				if (!copiedPalette)
 				{
