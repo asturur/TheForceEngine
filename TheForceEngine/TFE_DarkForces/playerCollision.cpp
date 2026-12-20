@@ -715,7 +715,9 @@ namespace TFE_DarkForces
 		// Reset to 0 on all collisions to ensure replay consistency. 
 		s_collisionFrameSector = 0;
 		s_collisionFrameWall = 0;
+#ifndef TFE_PINEDRA
 		CCMD("exportTexture", console_exportTexture, 0, "Export the texture at the center of the screen.");
+#endif
 	}
 
 	const char* getTextureName(TextureData* hitTex)

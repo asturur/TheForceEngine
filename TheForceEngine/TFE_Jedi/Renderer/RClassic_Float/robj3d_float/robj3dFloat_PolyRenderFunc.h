@@ -343,6 +343,26 @@ void robj3d_drawFlatColorPolygon(vec3_float* projVertices, s32 vertexCount, u8 c
 	#if defined(POLY_INTENSITY) && !defined(POLY_UV)
 		s_ditherOffset = HALF_20;
 	#endif
+#ifdef TFE_GPU_PROBE
+	// This file is instantiated for four combinations of texture and lighting.
+	if (PinedraGpu::model(projVertices, vertexCount, xMin, xMax, yMin, yMax,
+#if defined(POLY_UV)
+		texture, uv,
+#else
+		nullptr, nullptr,
+#endif
+#if defined(POLY_INTENSITY)
+		intensity,
+#else
+		nullptr,
+#endif
+#if defined(POLY_INTENSITY) && defined(POLY_UV)
+		0
+#else
+		color
+#endif
+	)) { return; }
+#endif
 	s_columnX = xMin;
 
 	if (FIND_NEXT_EDGE(minXIndex, xMin) != 0 || FIND_PREV_EDGE(minXIndex) != 0) { return; }
@@ -409,7 +429,24 @@ void robj3d_drawFlatColorPolygon(vec3_float* projVertices, s32 vertexCount, u8 c
 					s_col_dUVdY.z = floatToFixed20(dUVdY.z);
 				#endif
 
-				DRAW_COLUMN();
+#ifdef TFE_GPU_PROBE
+				// Float clipped the column to both the portal and wall depth.
+				if (!PinedraGpu::modelColumn(s_columnX, y0_Top, s_columnHeight,
+#ifdef POLY_UV
+					texture, col_Uv0.x, col_Uv0.z, dUVdY.x, dUVdY.z,
+#else
+					nullptr, 0, 0, 0, 0,
+#endif
+#ifdef POLY_INTENSITY
+					true, col_I0, col_dIdY,
+#else
+					false, 0, 0,
+#endif
+					s_polyColorIndex))
+#endif
+				{
+					DRAW_COLUMN();
+				}
 			}
 		}
 

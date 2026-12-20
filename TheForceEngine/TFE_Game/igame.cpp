@@ -1,3 +1,4 @@
+#include <cinttypes>
 #include "igame.h"
 #include <TFE_FrontEndUI/console.h>
 #include <TFE_DarkForces/darkForcesMain.h>
@@ -22,11 +23,11 @@ void displayMemoryUsage(const ConsoleArgList& args)
 	TFE_Console::addToHistory("-------------------------------------------------------------------");
 	TFE_Console::addToHistory("Region   | Memory Used | Current Capacity | Block Count | BlockSize");
 	TFE_Console::addToHistory("-------------------------------------------------------------------");
-	sprintf(res, "Game     | %11zu | %16zu | %11zu | %9zu", region_getMemoryUsed(s_gameRegion), region_getMemoryCapacity(s_gameRegion), blockCount, blockSize);
+	sprintf(res, "Game     | %11" PRIu64 " | %16" PRIu64 " | %11" PRIu64 " | %9" PRIu64, region_getMemoryUsed(s_gameRegion), region_getMemoryCapacity(s_gameRegion), blockCount, blockSize);
 	TFE_Console::addToHistory(res);
 
 	region_getBlockInfo(s_levelRegion, &blockCount, &blockSize);
-	sprintf(res, "Level    | %11zu | %16zu | %11zu | %9zu", region_getMemoryUsed(s_levelRegion), region_getMemoryCapacity(s_levelRegion), blockCount, blockSize);
+	sprintf(res, "Level    | %11" PRIu64 " | %16" PRIu64 " | %11" PRIu64 " | %9" PRIu64, region_getMemoryUsed(s_levelRegion), region_getMemoryCapacity(s_levelRegion), blockCount, blockSize);
 	TFE_Console::addToHistory(res);
 	TFE_Console::addToHistory("-------------------------------------------------------------------");
 }

@@ -1,3 +1,6 @@
+#ifdef TFE_GPU_PROBE
+#include "PinedraGpu.h"
+#endif
 #include <cstring>
 
 #include <TFE_System/profiler.h>
@@ -739,6 +742,21 @@ namespace RClassic_Float
 		return signTex;
 	}
 
+	static void drawSignColumn(TextureData* signTex, ColumnFunction signLit, ColumnFunction signFullbright,
+		RWallSegmentFloat* wallSegment, s32 x, s32 y0, f32 u, f32 z)
+	{
+#ifdef TFE_GPU_PROBE
+		const u8* light = signLit == signFullbright ? nullptr : s_columnLight;
+		if (PinedraGpu::wall(signTex, light, x, y0, s_yPixelCount, u, s_vCoordFixed, s_vCoordStep,
+				wallSegment, z, (signTex->flags & OPACITY_TRANS) != 0)) { return; }
+#endif
+		const s32 heightMask = s_texHeightMask;
+		s_texHeightMask = signTex->height - 1;
+		if (s_columnLight) { signLit(); }
+		else { signFullbright(); }
+		s_texHeightMask = heightMask;
+	}
+
 	void wall_drawSolid(RWallSegmentFloat* wallSegment)
 	{
 		WallCached* cachedWall = wallSegment->srcWall;
@@ -810,6 +828,14 @@ namespace RClassic_Float
 		}
 		flat_addEdges(length, wallSegment->wallX0, dYdXbot, y0F, dYdXtop, y0C);
 
+#ifdef TFE_GPU_PROBE
+		if (!signTex && PinedraGpu::panel(wallSegment, texture, PinedraGpu::Part::Solid,
+			{y0C, dYdXtop}, {y0F, dYdXbot}, {}, numerator))
+		{
+			srcWall->seen = JTRUE;
+			return;
+		}
+#endif
 		const s32 texWidth = texture ? texture->width : 0;
 		const JBool flipHorz = ((srcWall->flags1 & WF1_FLIP_HORIZ)!=0) ? JTRUE : JFALSE;
 				
@@ -862,13 +888,19 @@ namespace RClassic_Float
 				s_columnOut = &s_display[top * s_width + x];
 
 				// draw the column
-				if (s_columnLight)
+#ifdef TFE_GPU_PROBE
+				if (!PinedraGpu::wall(texture, s_columnLight, x, top, s_yPixelCount,
+						flipHorz ? -uCoord : uCoord, s_vCoordFixed, s_vCoordStep, wallSegment, z))
+#endif
 				{
-					drawColumn_Lit();
-				}
-				else
-				{
-					drawColumn_Fullbright();
+					if (s_columnLight)
+					{
+						drawColumn_Lit();
+					}
+					else
+					{
+						drawColumn_Fullbright();
+					}
 				}
 
 				// Handle the "sign texture" - a wall overlay.
@@ -886,17 +918,7 @@ namespace RClassic_Float
 						texelU = floorFloat(uCoord - signU0);
 						s_texImage = &signTex->image[texelU << signTex->logSizeY];
 
-						s32 heightMask = s_texHeightMask;
-						s_texHeightMask = signTex->height - 1;
-						if (s_columnLight)
-						{
-							signLit();
-						}
-						else
-						{
-							signFullbright();
-						}
-						s_texHeightMask = heightMask;
+						drawSignColumn(signTex, signLit, signFullbright, wallSegment, x, y0, uCoord - signU0, z);
 					}
 				}
 			}
@@ -962,13 +984,13 @@ namespace RClassic_Float
 				s_rcfltState.depth1d[x] = z;
 				s_columnLight = computeLighting(z, floor16(srcWall->wallLight));
 
-				if (s_columnLight)
+#ifdef TFE_GPU_PROBE
+				if (!PinedraGpu::wall(texture, s_columnLight, x, yC_pixel, s_yPixelCount,
+						flipHorz ? -uCoord : uCoord, s_vCoordFixed, s_vCoordStep, wallSegment, z, true))
+#endif
 				{
-					drawColumn_Lit_Trans();
-				}
-				else
-				{
-					drawColumn_Fullbright_Trans();
+					if (s_columnLight) { drawColumn_Lit_Trans(); }
+					else { drawColumn_Fullbright_Trans(); }
 				}
 			}
 
@@ -1235,6 +1257,14 @@ namespace RClassic_Float
 		f32 signU0 = 0, signU1 = 0;
 		ColumnFunction signFullbright = nullptr, signLit = nullptr;
 		TextureData* signTex = setupSignTexture(cachedWall, &signU0, &signU1, &signFullbright, &signLit);
+#ifdef TFE_GPU_PROBE
+		if (!signTex && PinedraGpu::panel(wallSegment, tex, PinedraGpu::Part::Lower,
+			{cProj0, ceil_dYdX}, {fProj0, floor_dYdX}, {fNextProj0, floorNext_dYdX}, num))
+		{
+			srcWall->seen = JTRUE;
+			return;
+		}
+#endif
 
 		if (length > 0)
 		{
@@ -1290,13 +1320,19 @@ namespace RClassic_Float
 					s_texImage = &tex->image[texelU << tex->logSizeY];
 					s_columnOut = &s_display[yTop_pixel * s_width + x];
 					s_columnLight = computeLighting(z, floor16(srcWall->wallLight));
-					if (s_columnLight)
+#ifdef TFE_GPU_PROBE
+					if (!PinedraGpu::wall(tex, s_columnLight, x, yTop_pixel, s_yPixelCount,
+						flipHorz ? -uCoord : uCoord, s_vCoordFixed, s_vCoordStep, wallSegment, z))
+#endif
 					{
-						drawColumn_Lit();
-					}
-					else
-					{
-						drawColumn_Fullbright();
+						if (s_columnLight)
+						{
+							drawColumn_Lit();
+						}
+						else
+						{
+							drawColumn_Fullbright();
+						}
 					}
 
 					// Handle the "sign texture" - a wall overlay.
@@ -1314,17 +1350,7 @@ namespace RClassic_Float
 							texelU = floorFloat(uCoord - signU0);
 							s_texImage = &signTex->image[texelU << signTex->logSizeY];
 
-							s32 heightMask = s_texHeightMask;
-							s_texHeightMask = signTex->height - 1;
-							if (s_columnLight)
-							{
-								signLit();
-							}
-							else
-							{
-								signFullbright();
-							}
-							s_texHeightMask = heightMask;
+							drawSignColumn(signTex, signLit, signFullbright, wallSegment, x, y0, uCoord - signU0, z);
 						}
 					}
 				}
@@ -1461,6 +1487,14 @@ namespace RClassic_Float
 		f32 signU0 = 0, signU1 = 0;
 		ColumnFunction signFullbright = nullptr, signLit = nullptr;
 		TextureData* signTex = setupSignTexture(cachedWall, &signU0, &signU1, &signFullbright, &signLit);
+#ifdef TFE_GPU_PROBE
+		if (!signTex && PinedraGpu::panel(wallSegment, texture, PinedraGpu::Part::Upper,
+			{yC0, ceil_dYdX}, {yF0, floor_dYdX}, {next_yC0, next_ceil_dYdX}, num))
+		{
+			srcWall->seen = JTRUE;
+			return;
+		}
+#endif
 
 		for (s32 i = 0, x = x0; i < lengthInPixels; i++, x++)
 		{
@@ -1508,13 +1542,19 @@ namespace RClassic_Float
 
 				s_columnOut = &s_display[yC0_pixel * s_width + x];
 				s_columnLight = computeLighting(z, floor16(srcWall->wallLight));
-				if (s_columnLight)
+#ifdef TFE_GPU_PROBE
+				if (!PinedraGpu::wall(texture, s_columnLight, x, yC0_pixel, s_yPixelCount,
+						flipHorz ? -uCoord : uCoord, s_vCoordFixed, s_vCoordStep, wallSegment, z))
+#endif
 				{
-					drawColumn_Lit();
-				}
-				else
-				{
-					drawColumn_Fullbright();
+					if (s_columnLight)
+					{
+						drawColumn_Lit();
+					}
+					else
+					{
+						drawColumn_Fullbright();
+					}
 				}
 
 				// Handle the "sign texture" - a wall overlay.
@@ -1532,17 +1572,7 @@ namespace RClassic_Float
 						texelU = floorFloat(uCoord - signU0);
 						s_texImage = &signTex->image[texelU << signTex->logSizeY];
 
-						s32 heightMask = s_texHeightMask;
-						s_texHeightMask = signTex->height - 1;
-						if (s_columnLight)
-						{
-							signLit();
-						}
-						else
-						{
-							signFullbright();
-						}
-						s_texHeightMask = heightMask;
+						drawSignColumn(signTex, signLit, signFullbright, wallSegment, x, y0, uCoord - signU0, z);
 					}
 				}
 			}
@@ -1647,6 +1677,10 @@ namespace RClassic_Float
 			s_texHeightMask = topTex->height - 1;
 			JBool flipHorz = ((srcWall->flags1 & WF1_FLIP_HORIZ)!=0) ? JTRUE : JFALSE;
 
+#ifdef TFE_GPU_PROBE
+			if (!PinedraGpu::panel(wallSegment, topTex, PinedraGpu::Part::Upper,
+				{cProj0, ceil_dYdX}, {}, {next_cProj0, next_ceil_dYdX}, num, true))
+#endif
 			for (s32 i = 0, x = x0; i < length; i++, x++)
 			{
 				s32 yC1_pixel = roundFloat(yC1);
@@ -1695,13 +1729,19 @@ namespace RClassic_Float
 					s_columnOut = &s_display[yC0_pixel * s_width + x];
 					s_columnLight = computeLighting(z, floor16(srcWall->wallLight));
 
-					if (s_columnLight)
+#ifdef TFE_GPU_PROBE
+					if (!PinedraGpu::wall(topTex, s_columnLight, x, yC0_pixel, s_yPixelCount,
+						flipHorz ? -u : u, s_vCoordFixed, s_vCoordStep, wallSegment, z))
+#endif
 					{
-						drawColumn_Lit();
-					}
-					else
-					{
-						drawColumn_Fullbright();
+						if (s_columnLight)
+						{
+							drawColumn_Lit();
+						}
+						else
+						{
+							drawColumn_Fullbright();
+						}
 					}
 				}
 				yC0 += ceil_dYdX;
@@ -1749,6 +1789,10 @@ namespace RClassic_Float
 			ColumnFunction signFullbright = nullptr, signLit = nullptr;
 			TextureData* signTex = setupSignTexture(cachedWall, &signU0, &signU1, &signFullbright, &signLit);
 
+#ifdef TFE_GPU_PROBE
+			if (signTex || !PinedraGpu::panel(wallSegment, botTex, PinedraGpu::Part::Lower,
+				{}, {fProj0, floor_dYdX}, {next_fProj0, next_floor_dYdX}, num, true))
+#endif
 			if (length > 0)
 			{
 				for (s32 i = 0, x = x0; i < length; i++, x++)
@@ -1798,13 +1842,19 @@ namespace RClassic_Float
 						s_columnOut = &s_display[yF0_pixel * s_width + x];
 						s_columnLight = computeLighting(z, floor16(srcWall->wallLight));
 
-						if (s_columnLight)
+#ifdef TFE_GPU_PROBE
+						if (!PinedraGpu::wall(botTex, s_columnLight, x, yF0_pixel, s_yPixelCount,
+						flipHorz ? -uCoord : uCoord, s_vCoordFixed, s_vCoordStep, wallSegment, z))
+#endif
 						{
-							drawColumn_Lit();
-						}
-						else
-						{
-							drawColumn_Fullbright();
+							if (s_columnLight)
+							{
+								drawColumn_Lit();
+							}
+							else
+							{
+								drawColumn_Fullbright();
+							}
 						}
 
 						// Handle the "sign texture" - a wall overlay.
@@ -1822,17 +1872,7 @@ namespace RClassic_Float
 								texelU = floorFloat(uCoord - signU0);
 								s_texImage = &signTex->image[texelU << signTex->logSizeY];
 
-								s32 heightMask = s_texHeightMask;
-								s_texHeightMask = signTex->height - 1;
-								if (s_columnLight)
-								{
-									signLit();
-								}
-								else
-								{
-									signFullbright();
-								}
-								s_texHeightMask = heightMask;
+								drawSignColumn(signTex, signLit, signFullbright, wallSegment, x, y0, uCoord - signU0, z);
 							}
 						}
 					}
@@ -1907,6 +1947,10 @@ namespace RClassic_Float
 					s_vCoordFixed = floatToFixed20(f32(s_texHeightMask) - (f32(y1)*heightScale) - s_rcfltState.skyPitchOffset - fixed16ToFloat(sector->ceilOffset.z));
 				}
 
+#ifdef TFE_GPU_PROBE
+				const f32 skyU = fixed16ToFloat(sector->ceilOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x];
+				if (PinedraGpu::sky(texture, x, y0, s_yPixelCount, skyU, s_vCoordFixed, s_vCoordStep, sector)) { continue; }
+#endif
 				s32 texelU = (floorFloat(fixed16ToFloat(sector->ceilOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x]) ) & texWidthMask;
 				s_texImage = &texture->image[texelU << texture->logSizeY];
 				s_columnOut = &s_display[y0*s_width + x];
@@ -1956,6 +2000,10 @@ namespace RClassic_Float
 				}
 
 				s32 widthMask = texture->width - 1;
+#ifdef TFE_GPU_PROBE
+				const f32 skyU = fixed16ToFloat(sector->ceilOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x];
+				if (PinedraGpu::sky(texture, x, y0, s_yPixelCount, skyU, s_vCoordFixed, s_vCoordStep, sector)) { continue; }
+#endif
 				s32 texelU = floorFloat(fixed16ToFloat(sector->ceilOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x]) & widthMask;
 				s_texImage = &texture->image[texelU << texture->logSizeY];
 				s_columnOut = &s_display[y0*s_width + x];
@@ -2011,6 +2059,10 @@ namespace RClassic_Float
 					s_vCoordFixed = floatToFixed20(f32(s_texHeightMask) - (f32(y1)*heightScale) - s_rcfltState.skyPitchOffset - fixed16ToFloat(sector->floorOffset.z));
 				}
 
+#ifdef TFE_GPU_PROBE
+				const f32 skyU = fixed16ToFloat(sector->floorOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x];
+				if (PinedraGpu::sky(texture, x, y0, s_yPixelCount, skyU, s_vCoordFixed, s_vCoordStep, sector)) { continue; }
+#endif
 				s32 texelU = floorFloat(fixed16ToFloat(sector->floorOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x]) & texWidthMask;
 				s_texImage = &texture->image[texelU << texture->logSizeY];
 				s_columnOut = &s_display[y0*s_width + x];
@@ -2060,6 +2112,10 @@ namespace RClassic_Float
 				}
 
 				s32 widthMask = texture->width - 1;
+#ifdef TFE_GPU_PROBE
+				const f32 skyU = fixed16ToFloat(sector->floorOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x];
+				if (PinedraGpu::sky(texture, x, y0, s_yPixelCount, skyU, s_vCoordFixed, s_vCoordStep, sector)) { continue; }
+#endif
 				s32 texelU = floorFloat(fixed16ToFloat(sector->floorOffset.x) - s_rcfltState.skyYawOffset + s_rcfltState.skyTable[x]) & widthMask;
 				s_texImage = &texture->image[texelU << texture->logSizeY];
 				s_columnOut = &s_display[y0*s_width + x];
@@ -2140,8 +2196,29 @@ namespace RClassic_Float
 		return z;
 	}
 
+#ifdef TFE_PINEDRA
+	// A wrapped texture up to 4096 texels needs only the low 12.20 bits.
+	// Use unsigned addition for exact wraparound, even with negative steps.
+	template<bool lit>
+	static inline void drawOpaqueColumn()
+	{
+		u32 v = u32(s_vCoordFixed);
+		const u32 step = u32(s_vCoordStep);
+		const u32 mask = s_texHeightMask;
+		const s32 pitch = s_width;
+		for (s32 i = s_yPixelCount - 1; i >= 0; --i, v += step)
+		{
+			const u8 color = s_texImage[(v >> 20) & mask];
+			s_columnOut[i * pitch] = lit ? s_columnLight[color] : color;
+		}
+	}
+#endif
+
 	void drawColumn_Fullbright()
 	{
+#ifdef TFE_PINEDRA
+		if (u32(s_texHeightMask) <= 4095) { return drawOpaqueColumn<false>(); }
+#endif
 		fixed44_20 vCoordFixed = s_vCoordFixed;
 		const u8* tex = s_texImage;
 		const s32 end = s_yPixelCount - 1;
@@ -2156,6 +2233,9 @@ namespace RClassic_Float
 
 	void drawColumn_Lit()
 	{
+#ifdef TFE_PINEDRA
+		if (u32(s_texHeightMask) <= 4095) { return drawOpaqueColumn<true>(); }
+#endif
 		fixed44_20 vCoordFixed = s_vCoordFixed;
 		const u8* tex = s_texImage;
 		const s32 end = s_yPixelCount - 1;
@@ -2303,6 +2383,17 @@ namespace RClassic_Float
 		{
 			spriteColumnFunc = s_columnFunc[COLFUNC_FULLBRIGHT_TRANS];
 		}
+
+#ifdef TFE_GPU_PROBE
+		bool visible = false;
+		if (PinedraGpu::sprite(basePtr, cell, spriteColumnFunc == s_columnFunc[COLFUNC_LIT_TRANS] ? s_columnLight : nullptr,
+				x0_pixel, x1_pixel, y0_pixel, y1_pixel, z, uCoord, uCoordStep, vCoordStep, flip != 0, visible))
+		{
+			// The targeting system consumes the same list as the software path.
+			if (visible && s_drawnObjCount < MAX_DRAWN_OBJ_STORE) { s_drawnObj[s_drawnObjCount++] = obj; }
+			return;
+		}
+#endif
 
 		// Draw
 		const s32 compressed = cell->compressed;

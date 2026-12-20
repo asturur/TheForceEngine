@@ -644,7 +644,16 @@ static void ImGui_ImplSDL2_UpdateGamepadButton(ImGui_ImplSDL2_Data* bd, ImGuiIO&
 {
     bool merged_value = false;
     for (SDL_GameController* gamepad : bd->Gamepads)
+    {
         merged_value |= SDL_GameControllerGetButton(gamepad, button_no) != 0;
+#ifdef TFE_PINEDRA
+        // Some MiSTer pads only send buttons. Keep settings usable without axes.
+        if (button_no == SDL_CONTROLLER_BUTTON_DPAD_UP)
+            merged_value |= SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_X) != 0;
+        if (button_no == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+            merged_value |= SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_Y) != 0;
+#endif
+    }
     io.AddKeyEvent(key, merged_value);
 }
 
@@ -694,9 +703,13 @@ static void ImGui_ImplSDL2_UpdateGamepads()
     const int thumb_dead_zone = 8000; // SDL_gamecontroller.h suggests using this value.
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadStart,       SDL_CONTROLLER_BUTTON_START);
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadBack,        SDL_CONTROLLER_BUTTON_BACK);
+#ifndef TFE_PINEDRA
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceLeft,    SDL_CONTROLLER_BUTTON_X);              // Xbox X, PS Square
+#endif
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceRight,   SDL_CONTROLLER_BUTTON_B);              // Xbox B, PS Circle
+#ifndef TFE_PINEDRA
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceUp,      SDL_CONTROLLER_BUTTON_Y);              // Xbox Y, PS Triangle
+#endif
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceDown,    SDL_CONTROLLER_BUTTON_A);              // Xbox A, PS Cross
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadLeft,    SDL_CONTROLLER_BUTTON_DPAD_LEFT);
     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadRight,   SDL_CONTROLLER_BUTTON_DPAD_RIGHT);

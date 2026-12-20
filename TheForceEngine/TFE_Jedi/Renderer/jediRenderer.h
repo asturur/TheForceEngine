@@ -56,9 +56,15 @@ namespace TFE_Jedi
 	// Set the current sub-renderer.
 	// Note that changing the sub-renderer at runtime may result in re-initialization of rendering data, causing a hitch.
 	JBool setSubRenderer(TFE_SubRenderer subRenderer = TSR_CLASSIC_FIXED);
+#ifndef TFE_PINEDRA
 	TFE_SubRenderer getSubRenderer();
 	RendererType renderer_getType();
+#else
+	bool renderer_usesFloat();
+	inline TFE_SubRenderer getSubRenderer() { return renderer_usesFloat() ? TSR_CLASSIC_FLOAT : TSR_CLASSIC_FIXED; }
+	constexpr RendererType renderer_getType() { return RENDERER_SOFTWARE; }
 
+#endif
 	// Camera parameters: yaw, pitch, position (x, y, z)
 	//                    sectorId containing the camera.
 	//                    ambient base or offset (default = MAX_LIGHT_LEVEL).
@@ -89,8 +95,11 @@ namespace TFE_Jedi
 
 	// TFE
 	// Add a hud texture callback, these will be called when setting up the GPU renderer
+#ifndef TFE_PINEDRA
 	void renderer_addHudTextureCallback(TextureListCallback hudTextureCallback);
-
+#else
+	inline void renderer_addHudTextureCallback(TextureListCallback) {}
+#endif
 	extern s32 s_drawnObjCount;
 	extern bool s_showWireframe;
 	extern SecObject* s_drawnObj[];

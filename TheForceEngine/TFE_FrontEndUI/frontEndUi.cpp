@@ -1,4 +1,7 @@
 #include "frontEndUi.h"
+#ifdef TFE_GPU_3D
+#include "PinedraVideo.h"
+#endif
 #include "console.h"
 #include <algorithm>
 #include "profilerView.h"
@@ -27,6 +30,9 @@
 #include <TFE_Input/replay.h>
 #include <TFE_Asset/imageAsset.h>
 #include <TFE_Ui/ui.h>
+#ifdef TFE_PINEDRA
+#include <TFE_Ui/imGUI/imgui_internal.h>
+#endif
 #include <TFE_Ui/markdown.h>
 #include <TFE_System/tfeMessage.h>
 #include <TFE_System/utf8.h>
@@ -682,6 +688,7 @@ namespace TFE_FrontEndUI
 			ImGui::End();
 			ImGui::PopFont();
 
+#ifndef TFE_PINEDRA
 			if (s_appState == APP_STATE_SET_DEFAULTS)
 			{
 				DisplayInfo displayInfo;
@@ -735,6 +742,7 @@ namespace TFE_FrontEndUI
 				ImGui::PopFont();
 			}
 			else
+#endif
 			{
 				s32 menuHeight = (textHeight + 24) * s_menuItemCount + 4;
 
@@ -837,8 +845,21 @@ namespace TFE_FrontEndUI
 
 			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 			ImGui::SetNextWindowSize(ImVec2(c_menuWidth * s_uiScale, f32(h)));
+#ifdef TFE_PINEDRA
+			// Show initial focus even when Select opened the window without a direction.
+			if (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad)
+				ImGui::GetCurrentContext()->NavDisableHighlight = false;
+			const bool padReady = !s_bindingPopupOpen && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+			const bool sidebar = padReady && buttonPressed(CONTROLLER_BUTTON_LEFTSHOULDER);
+			if (sidebar) ImGui::SetNextWindowFocus();
+#endif
 			ImGui::Begin("##Sidebar", &active, window_flags);
 
+#ifdef TFE_PINEDRA
+			if (sidebar || ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+			const bool padSettings = padReady && (buttonPressed(CONTROLLER_BUTTON_RIGHTSHOULDER) ||
+				(ImGui::IsWindowFocused() && buttonPressed(CONTROLLER_BUTTON_A)));
+#endif
 			ImVec2 sideBarButtonSize(144*s_uiScale, 24*s_uiScale);
 			ImGui::PushFont(s_dialogFont);
 			if (ImGui::Button("About", sideBarButtonSize))
@@ -853,12 +874,14 @@ namespace TFE_FrontEndUI
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+#ifndef TFE_PINEDRA
 			if (ImGui::Button("Enhancements", sideBarButtonSize))
 			{
 				s_configTab = CONFIG_ENHANCEMENTS;
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+#endif
 			if (ImGui::Button("Save", sideBarButtonSize))
 			{
 				s_configTab = CONFIG_SAVE;
@@ -916,12 +939,14 @@ namespace TFE_FrontEndUI
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+#ifndef TFE_PINEDRA
 			if (ImGui::Button("Developer", sideBarButtonSize))
 			{
 				s_configTab = CONFIG_DEVELOPER;
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+#endif
 			ImGui::Separator();
 			if (ImGui::Button("Return", sideBarButtonSize))
 			{
@@ -943,6 +968,10 @@ namespace TFE_FrontEndUI
 				inputMapping_serialize();
 				s_selectedModCmd[0] = 0;
 			}
+#ifdef TFE_PINEDRA
+			ImGui::Separator();
+			ImGui::TextUnformatted("A  Choose\nB  Back\nL1 Tabs\nR1 Settings\nX  Up\nY  Down\nRS Move\nR3 Click");
+#endif
 			ImGui::PopFont();
 
 			ImGui::End();
@@ -954,6 +983,10 @@ namespace TFE_FrontEndUI
 				tabWidth = s32(414*s_uiScale);
 			}
 
+#ifdef TFE_GPU_3D
+			if (s_configTab == CONFIG_GRAPHICS || s_configTab == CONFIG_HUD)
+				tabWidth = std::min(int(w - 160*s_uiScale), 488);
+#endif
 			// Avoid annoying scrollbars...
 			if (s_configTab == CONFIG_SAVE || s_configTab == CONFIG_LOAD)
 			{
@@ -963,7 +996,14 @@ namespace TFE_FrontEndUI
 			ImGui::SetNextWindowPos(ImVec2(160.0f*s_uiScale, 0.0f));
 			if (s_configTab != CONFIG_A11Y) { ImGui::SetNextWindowSize(ImVec2(f32(tabWidth), f32(h))); }
 			ImGui::SetNextWindowBgAlpha(0.95f);
+#ifdef TFE_PINEDRA
+			window_flags |= ImGuiWindowFlags_NoFocusOnAppearing;
+			if (padSettings) ImGui::SetNextWindowFocus();
+#endif
 			ImGui::Begin("##Settings", &active, window_flags);
+#ifdef TFE_PINEDRA
+			if (padSettings) ImGui::SetKeyboardFocusHere();
+#endif
 
 			ImGui::PushFont(s_dialogFont);
 			ImGui::LabelText("##ConfigLabel", "%s", c_configLabels[s_configTab]);
@@ -978,9 +1018,11 @@ namespace TFE_FrontEndUI
 			case CONFIG_GAME:
 				configGame();
 				break;
+#ifndef TFE_PINEDRA
 			case CONFIG_ENHANCEMENTS:
 				forceTextureUpdate = configEnhancements();
 				break;
+#endif
 			case CONFIG_SAVE:
 				configSave();
 				break;
@@ -1008,9 +1050,11 @@ namespace TFE_FrontEndUI
 			case CONFIG_A11Y:
 				configA11y(tabWidth, h);
 				break;
+#ifndef TFE_PINEDRA
 			case CONFIG_DEVELOPER:
 				configDeveloper();
 				break;
+#endif
 			};
 			renderBackground(forceTextureUpdate);
 
@@ -1485,6 +1529,7 @@ namespace TFE_FrontEndUI
 	}
 
 	// Expose the function to toggle enhancements.
+#ifndef TFE_PINEDRA
 	bool toggleEnhancements()
 	{
 		if (enhanceGOBExists())
@@ -1501,7 +1546,6 @@ namespace TFE_FrontEndUI
 		}
 		return false;
 	}
-
 	bool configEnhancements()
 	{
 		s32 browseWinOpen = -1;
@@ -1607,6 +1651,7 @@ namespace TFE_FrontEndUI
 
 		return forceTextureUpdate;
 	}
+#endif
 
 	///////////////////////////////////////////////////////////////////////////////
 	// Save / Load UI
@@ -2798,18 +2843,22 @@ namespace TFE_FrontEndUI
 				inputMapping("Headwave",          IADF_HEADWAVE_TOGGLE);
 				inputMapping("HUD Toggle",        IADF_HUD_TOGGLE);
 				inputMapping("Holster Weapon",    IADF_HOLSTER_WEAPON);
+#ifndef TFE_PINEDRA
 				inputMapping("HD Asset Toggle",   IADF_HD_ASSET_TOGGLE);
+#endif
 				inputMapping("Automount Toggle",  IADF_AUTOMOUNT_TOGGLE);
 				inputMapping("Cycle Prev Weapon", IADF_CYCLEWPN_PREV);
 				inputMapping("Cycle Next Weapon", IADF_CYCLEWPN_NEXT);
 				inputMapping("Prev Weapon",       IADF_WPN_PREV);
 				inputMapping("Pause",             IADF_PAUSE);
 				inputMapping("Automap",           IADF_AUTOMAP);
+#ifndef TFE_PINEDRA
 				inputMapping("Screenshot",        IADF_SCREENSHOT);
 				inputMapping("GIF Recording",     IADF_GIF_RECORD);
 				Tooltip("Display a countdown and then start recording a GIF. Press again to stop recording.");
 				inputMapping("Instant GIF Record",IADF_GIF_RECORD_NO_COUNTDOWN);
 				Tooltip("Start recording immediately without the countdown. Press again to stop recording.");
+#endif
 				inputMapping("Playback Speedup",  IADF_DEMO_SPEEDUP);
 				inputMapping("Playback Slowdown", IADF_DEMO_SLOWDOWN);
 				
@@ -2871,6 +2920,10 @@ namespace TFE_FrontEndUI
 
 					KeyboardCode key = TFE_Input::getKeyPressed();
 					Button ctrlBtn = TFE_Input::getControllerButtonPressed();
+#ifdef TFE_PINEDRA
+					// A opened the binding picker. Wait for the next press.
+					if (ImGui::IsWindowAppearing()) ctrlBtn = CONTROLLER_BUTTON_UNKNOWN;
+#endif
 					MouseButton mouseBtn = TFE_Input::getMouseButtonPressed();
 					Axis ctrlAnalog = TFE_Input::getControllerAnalogDown();
 
@@ -3028,6 +3081,34 @@ namespace TFE_FrontEndUI
 
 	void configGraphics()
 	{
+#ifdef TFE_PINEDRA
+		auto* graphics = TFE_Settings::getGraphicsSettings();
+#ifndef TFE_GPU_3D
+		ImGui::TextUnformatted("MiSTer / Pinedra");
+#endif
+		ImGui::TextUnformatted("Game renderer (F10 during play)");
+		if (ImGui::RadioButton("Classic Fixed  320 x 200", !graphics->classicFloat())) { graphics->setClassicFloat(false); }
+		bool softwareFloat = graphics->classicFloat();
+#ifdef TFE_PINEDRA_GPU
+		softwareFloat &= !graphics->pinedraGpu;
+#endif
+		if (ImGui::RadioButton("Classic Float  640 x 400", softwareFloat)) { graphics->setClassicFloat(true); }
+#ifdef TFE_PINEDRA_GPU
+		if (ImGui::RadioButton(graphics->gpuName(), graphics->pinedraGpu))
+		{
+			graphics->setClassicFloat(true);
+			graphics->pinedraGpu = true;
+		}
+#endif
+		ImGui::Checkbox("Show FPS", &graphics->showFps);
+		ImGui::SameLine();
+		bool vsync = TFE_System::getVSync();
+		if (ImGui::Checkbox("VSync", &vsync)) TFE_System::setVsync(vsync);
+#ifdef TFE_GPU_3D
+		PinedraVideo::settings();
+#endif
+		return;
+#else
 		TFE_Settings_Graphics* graphics = TFE_Settings::getGraphicsSettings();
 		TFE_Settings_Window* window = TFE_Settings::getWindowSettings();
 		TFE_Settings_Game* game = TFE_Settings::getGameSettings();
@@ -3366,10 +3447,15 @@ namespace TFE_FrontEndUI
 
 		const ColorCorrection colorCorrection = { graphics->brightness, graphics->contrast, graphics->saturation, graphics->gamma };
 		TFE_RenderBackend::setColorCorrection(graphics->colorCorrection, &colorCorrection, bloomChanged);
+#endif
 	}
 
 	void configHud()
 	{
+#ifdef TFE_GPU_3D
+		PinedraVideo::hudSettings();
+		return;
+#else
 		TFE_Settings_Hud* hud = TFE_Settings::getHudSettings();
 		TFE_Settings_Window* window = TFE_Settings::getWindowSettings();
 
@@ -3408,6 +3494,7 @@ namespace TFE_FrontEndUI
 		hud->pixelOffset[0] = clamp(hud->pixelOffset[0], -maxOffset, maxOffset);
 		hud->pixelOffset[1] = clamp(hud->pixelOffset[1], -maxOffset, maxOffset);
 		hud->pixelOffset[2] = clamp(hud->pixelOffset[2], -maxOffset, maxOffset);
+#endif
 	}
 
 	// Uses a percentage slider (0 - 100%) to adjust a floating point value (0.0 - 1.0).
@@ -3581,6 +3668,7 @@ namespace TFE_FrontEndUI
 			system->returnToModLoader = returnToModLoader;
 		}
 
+#ifndef TFE_PINEDRA
 		f32 labelW = 140 * s_uiScale;
 		f32 valueW = 260 * s_uiScale - 10;
 		s32 framerate = (s32)system->gifRecordingFramerate;
@@ -3615,7 +3703,7 @@ namespace TFE_FrontEndUI
 				TFE_System::logWrite(LOG_ERROR, "Settings", "Failed to open directory: '%s'", screenshotDir);
 			}
 		}
-
+#endif
 		const char * resetMsg = "             Reset All Settings";
 
 		if (ImGui::Button("Reset All Settings"))
@@ -4076,6 +4164,7 @@ namespace TFE_FrontEndUI
 		}
 	}
 
+#ifndef TFE_PINEDRA
 	void setSettingsTemplate(SettingsTemplate temp)
 	{
 		DisplayInfo displayInfo;
@@ -4196,6 +4285,7 @@ namespace TFE_FrontEndUI
 		TFE_Settings::writeToDisk();
 		inputMapping_serialize();
 	}
+#endif
 
 	bool isModUI()
 	{

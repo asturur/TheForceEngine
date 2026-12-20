@@ -14,6 +14,13 @@
 
 namespace TFE_ProfilerView
 {
+#ifndef TFE_PROFILE_ENABLED
+	bool init() { return true; }
+	void destroy() {}
+	void update() {}
+	bool isEnabled() { return false; }
+	void enable(bool) {}
+#else
 	static bool s_open = false;
 
 	bool init()
@@ -92,4 +99,5 @@ namespace TFE_ProfilerView
 	{
 		s_open = enable;
 	}
+#endif
 }

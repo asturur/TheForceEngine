@@ -1,6 +1,9 @@
 #include <cstring>
 #include "audioSystem.h"
 #include "audioDevice.h"
+#ifdef TFE_PINEDRA
+#include "PinedraAudio.h"
+#endif
 #include "midiPlayer.h"
 #include <SDL_mutex.h>
 #include <TFE_System/system.h>
@@ -55,11 +58,16 @@ namespace TFE_Audio
 
 	enum
 	{
-		AUDIO_FREQ = 44100,
+		AUDIO_FREQ = TFE_AUDIO_RATE,
 		AUDIO_CHANNEL_COUNT = 2,
+#ifdef TFE_PINEDRA
+		AUDIO_FRAME_SIZE = 512, // One MrAudio period.
+		BUFFERED_SILENT_FRAME_COUNT = 35, // Preserve the original ~372 ms.
+#else
 		AUDIO_FRAME_SIZE = 1024,
 		AUDIO_CALLBACK_BUFFER_SIZE = 256,	// 256
 		BUFFERED_SILENT_FRAME_COUNT = 16,
+#endif
 	};
 
 	// Client volume controls, ranging from [0, 1]
@@ -73,6 +81,10 @@ namespace TFE_Audio
 	static volatile s32 s_silentAudioFrames = 0;
 
 	static AudioUpsampleFilter s_upsampleFilter = AUF_DEFAULT;
+#ifdef TFE_PINEDRA
+	static PinedraEffects s_effects;
+	static_assert(AUDIO_FREQ == 48000, "iMUSE resampling assumes MrAudio at 48 kHz");
+#endif
 	static AudioThreadCallback s_audioThreadCallback = nullptr;
 	static AudioDirectCallback s_directCallback = nullptr;
 
@@ -225,6 +237,9 @@ namespace TFE_Audio
 
 		SDL_LockMutex(s_mutex);
 		s_audioThreadCallback = callback;
+#ifdef TFE_PINEDRA
+		s_effects.reset();
+#endif
 		SDL_UnlockMutex(s_mutex);
 	}
 
@@ -482,6 +497,10 @@ namespace TFE_Audio
 		// Call the audio thread callback (iMuse/game audio).
 		if (s_audioThreadCallback && !s_paused)
 		{
+#ifdef TFE_PINEDRA
+			s_effects.render(buffer, frames, s_audioThreadCallback, s_soundFxVolume * c_soundHeadroom,
+			                 s_upsampleFilter == AUF_LINEAR, s_silentAudioFrames != 0);
+#else
 			static f32 callbackBuffer[(AUDIO_CALLBACK_BUFFER_SIZE + 2)*AUDIO_CHANNEL_COUNT];	// 256 stereo + oversampling.
 			s_audioThreadCallback(callbackBuffer, AUDIO_CALLBACK_BUFFER_SIZE, s_soundFxVolume * c_soundHeadroom);
 			// The audio buffer is 1/4 as large as it should be.
@@ -497,6 +516,7 @@ namespace TFE_Audio
 					upsample4x_linear(buffer, callbackBuffer, AUDIO_CALLBACK_BUFFER_SIZE*AUDIO_CHANNEL_COUNT);
 				}
 			}
+#endif
 		}
 		// Direct callback adds at the full output rate (e.g. OGV video audio), mixing on top.
 		if (s_directCallback && !s_paused)

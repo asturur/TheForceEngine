@@ -53,6 +53,7 @@ namespace TFE_Jedi
 	class TFE_Sectors
 	{
 	public:
+		virtual ~TFE_Sectors() = default;
 		void computeAdjoinWindowBounds(EdgePairFixed* adjoinEdges);
 
 		// Sub-Renderer specific

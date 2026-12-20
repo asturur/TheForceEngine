@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA_GPU
+#include "PinedraGpu.h"
+#endif
 #include "weapon.h"
 #include "player.h"
 #include "pickup.h"
@@ -1064,13 +1067,18 @@ namespace TFE_DarkForces
 					y = dispHeight + 2 - texHeight;
 				}
 
-				if (atten && !s_weaponLight)
+#ifdef TFE_PINEDRA_GPU
+				if (!PinedraGpu::weapon(tex, rect, x, y, xScale, yScale, s_weaponLight ? nullptr : atten, display))
+#endif
 				{
-					blitTextureToScreenLitScaled(tex, rect, x, y, xScale, yScale, atten, display, JTRUE);
-				}
-				else
-				{
-					blitTextureToScreenScaled(tex, rect, x, y, xScale, yScale, display, JTRUE);
+					if (atten && !s_weaponLight)
+					{
+						blitTextureToScreenLitScaled(tex, rect, x, y, xScale, yScale, atten, display, JTRUE);
+					}
+					else
+					{
+						blitTextureToScreenScaled(tex, rect, x, y, xScale, yScale, display, JTRUE);
+					}
 				}
 			}
 		}
@@ -1109,13 +1117,18 @@ namespace TFE_DarkForces
 				x = floor16(mul16(xScale, intToFixed16(x))) + vfb_getWidescreenOffset();
 				y = floor16(yScale + mul16(yScale, intToFixed16(y)));
 
-				if (atten && !s_weaponLight)
+#ifdef TFE_PINEDRA_GPU
+				if (!PinedraGpu::weapon(tex, rect, x, y, xScale, yScale, s_weaponLight ? nullptr : atten, display))
+#endif
 				{
-					blitTextureToScreenLitScaled(tex, rect, x, y, xScale, yScale, atten, display, JTRUE);
-				}
-				else
-				{
-					blitTextureToScreenScaled(tex, rect, x, y, xScale, yScale, display, JTRUE);
+					if (atten && !s_weaponLight)
+					{
+						blitTextureToScreenLitScaled(tex, rect, x, y, xScale, yScale, atten, display, JTRUE);
+					}
+					else
+					{
+						blitTextureToScreenScaled(tex, rect, x, y, xScale, yScale, display, JTRUE);
+					}
 				}
 			}
 		}

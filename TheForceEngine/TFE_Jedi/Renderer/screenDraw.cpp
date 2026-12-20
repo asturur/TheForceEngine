@@ -30,7 +30,11 @@ namespace TFE_Jedi
 
 	void screen_enableGPU(bool enable)
 	{
+#ifndef TFE_PINEDRA
 		s_gpuEnabled = enable;
+#else
+		s_gpuEnabled = false;
+#endif
 	}
 
 	void screenDraw_beginLines(u32 width, u32 height)
@@ -847,8 +851,13 @@ namespace TFE_Jedi
 		s32 y1 = y0 + floor16(mul16(intToFixed16(texture->height), yScale));
 		fixed16_16 u0 = 0, v1 = 0;
 		fixed16_16 v0 = intToFixed16(texture->height) - 1;
+		// x1/y1 are exclusive here. The loops below include the last row
+		// and column, so convert only after calculating the sampling steps.
+		if (x1 <= x0 || y1 <= y0) { return; }
 		fixed16_16 uStep = div16(intToFixed16(texture->width), intToFixed16(x1 - x0));
 		fixed16_16 vStep = -div16(intToFixed16(texture->height), intToFixed16(y1 - y0));
+		--x1;
+		--y1;
 
 		if (!texture->columnOriented)
 		{

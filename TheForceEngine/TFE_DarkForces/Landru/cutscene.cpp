@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#endif
 //============================================================================
 // Dark Forces cutscene dispatch
 //============================================================================
@@ -746,6 +749,9 @@ namespace TFE_DarkForces
 		// Skip check comes first so the user's "get me out of here" press
 		// is responsive even if the decoder is busy. We special-case
 		// Alt+Enter (fullscreen toggle) so it doesn't double as a skip.
+#ifdef TFE_PINEDRA
+		if (PinedraPad::start() || PinedraPad::accept() || PinedraPad::cancel()) TFE_Input::setKeyPress(KEY_ESCAPE);
+#endif
 		if (TFE_Input::keyPressed(KEY_ESCAPE) ||
 			(TFE_Input::keyPressed(KEY_RETURN) && !TFE_Input::keyDown(KEY_LALT) && !TFE_Input::keyDown(KEY_RALT)) ||
 			TFE_Input::keyPressed(KEY_SPACE))

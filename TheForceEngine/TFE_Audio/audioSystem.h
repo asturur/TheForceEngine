@@ -47,7 +47,7 @@ enum SoundType
 
 typedef void(*SoundFinishedCallback)(void* userData, s32 arg);
 typedef void(*AudioThreadCallback)(f32* buffer, u32 bufferSize, f32 systemVolume);
-// Direct callback writes stereo interleaved f32 at the full output rate (44100 Hz).
+// Direct callback writes stereo interleaved f32 at the full output rate.
 // frameCount = number of stereo frames to fill.
 typedef void(*AudioDirectCallback)(f32* buffer, u32 frameCount, f32 systemVolume);
 

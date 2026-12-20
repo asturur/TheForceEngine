@@ -222,6 +222,13 @@ namespace TFE_DarkForces
 		LangHotkeys langKeys;
 	};
 	static RunGameState   s_runGameState = {};
+#ifdef TFE_PINEDRA
+	bool hasMenuCursor()
+	{
+		return s_runGameState.state == GSTATE_AGENT_MENU || s_runGameState.state == GSTATE_BRIEFING ||
+			(s_runGameState.state == GSTATE_MISSION && (escapeMenu_isOpen() || pda_isOpen()));
+	}
+#endif
 	static SharedGameState s_sharedState = {};
 
 	/////////////////////////////////////////////
@@ -388,7 +395,9 @@ namespace TFE_DarkForces
 		TFE_Sprite_Jedi::freeAll();
 		TFE_Model_Jedi::freeAll();
 		reticle_enable(false);
+#ifndef TFE_PINEDRA
 		texturepacker_reset();
+#endif
 		freeLevelScript();
 
 		TFE_MidiPlayer::resume();

@@ -25,6 +25,9 @@ namespace TFE_DarkForces
 		void getModList(char* modList) override;
 	};
 
+#ifdef TFE_PINEDRA
+	bool hasMenuCursor();
+#endif
 	void loadAgentAndLevelData();
 	extern void saveLevelStatus();
 	void enableCutscenes(JBool enable);

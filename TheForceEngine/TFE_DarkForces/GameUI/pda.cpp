@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#endif
 #include <cstring>
 #include "pda.h"
 #include "menu.h"
@@ -264,6 +267,9 @@ namespace TFE_DarkForces
 			return;
 		}
 		
+#ifdef TFE_PINEDRA
+		if (PinedraPad::cancel()) TFE_Input::setKeyPress(KEY_ESCAPE);
+#endif
 		// Special case to support Escape during demo playback
 		if (inputMapping_getActionState(IADF_PDA_TOGGLE) == STATE_PRESSED 
 			|| TFE_Input::keyPressed(KEY_ESCAPE) 
@@ -645,6 +651,9 @@ namespace TFE_DarkForces
 		menu_handleMousePosition();
 		automap_setPdaActive(JTRUE);
 
+#ifdef TFE_PINEDRA
+		if (PinedraPad::accept()) TFE_Input::setKeyPress(KEY_SPACE);
+#endif
 		if (TFE_Input::keyPressed(KEY_SPACE))
 		{
 			if (TFE_Input::keyDown(KEY_LSHIFT) || TFE_Input::keyDown(KEY_RSHIFT))
@@ -706,6 +715,20 @@ namespace TFE_DarkForces
 			}
 		}
 
+#ifdef TFE_PINEDRA
+		if (s_pdaMode == PDA_MODE_MAP || s_pdaMode == PDA_MODE_BRIEF)
+		{
+			if (PinedraPad::held(CONTROLLER_BUTTON_DPAD_UP)) s_simulatePressed = PDA_BTN_PANUP;
+			if (PinedraPad::held(CONTROLLER_BUTTON_DPAD_DOWN)) s_simulatePressed = PDA_BTN_PANDOWN;
+		}
+		if (s_pdaMode == PDA_MODE_MAP)
+		{
+			if (PinedraPad::held(CONTROLLER_BUTTON_DPAD_LEFT)) s_simulatePressed = PDA_BTN_PANLEFT;
+			if (PinedraPad::held(CONTROLLER_BUTTON_DPAD_RIGHT)) s_simulatePressed = PDA_BTN_PANRIGHT;
+			if (TFE_Input::buttonDown(CONTROLLER_BUTTON_LEFTSHOULDER)) s_simulatePressed = PDA_BTN_ZOOMOUT;
+			if (TFE_Input::buttonDown(CONTROLLER_BUTTON_RIGHTSHOULDER)) s_simulatePressed = PDA_BTN_ZOOMIN;
+		}
+#endif
 		pda_handleButtons();
 	}
 

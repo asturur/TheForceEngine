@@ -9,7 +9,11 @@
 #include "types.h"
 #include "system.h"
 
+// Pinedra uses the driver's sampling profiler. The desktop profiler
+// allocates strings and searches a map for every sector and portal.
+#ifndef TFE_PINEDRA
 #define TFE_PROFILE_ENABLED 1
+#endif
 
 #define TOKENPASTE(x, y) x ## y
 #define TOKENPASTE2(x, y) TOKENPASTE(x, y)

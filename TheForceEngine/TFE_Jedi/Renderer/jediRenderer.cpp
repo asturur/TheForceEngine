@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA_GPU
+#include "PinedraGpu.h"
+#endif
 #include "jediRenderer.h"
 #include <TFE_Jedi/Math/fixedPoint.h>
 #include <TFE_Jedi/Level/robject.h>
@@ -28,7 +31,9 @@ namespace TFE_Jedi
 {
 	static bool s_init = false;
 	static TFE_SubRenderer s_subRenderer = TSR_CLASSIC_FIXED;
+#ifndef TFE_PINEDRA
 	static std::vector<TextureListCallback> s_hudTextureCallbacks;
+#endif
 	static TFE_Sectors* s_sectorRendererCache[TSR_COUNT] = { nullptr };
 	static bool s_trueColor = false;
 	static bool s_enableMips = false;
@@ -53,8 +58,10 @@ namespace TFE_Jedi
 	{
 		RClassic_Fixed::resetState();
 		RClassic_Float::resetState();
+#ifndef TFE_PINEDRA
 		RClassic_GPU::resetState();
 		s_hudTextureCallbacks.clear();
+#endif
 		screen_clear();
 
 		for (s32 i = 0; i < TSR_COUNT; i++)
@@ -93,6 +100,7 @@ namespace TFE_Jedi
 				}
 				return s_sectorRendererCache[renderer];
 				break;
+#ifndef TFE_PINEDRA
 			case TSR_CLASSIC_GPU:
 				if (!s_sectorRendererCache[renderer])
 				{
@@ -100,6 +108,7 @@ namespace TFE_Jedi
 				}
 				return s_sectorRendererCache[renderer];
 				break;
+#endif
 		}
 		TFE_System::logWrite(LOG_ERROR, "Jedi Renderer", "Invalid Sector Renderer.");
 		return nullptr;
@@ -115,12 +124,13 @@ namespace TFE_Jedi
 		CVAR_INT(s_maxWallCount,  "d_maxWallCount",  CVFLAG_DO_NOT_SERIALIZE, "Maximum wall count for a given sector.");
 		CVAR_INT(s_maxDepthCount, "d_maxDepthCount", CVFLAG_DO_NOT_SERIALIZE, "Maximum adjoin depth count.");
 		CVAR_INT(s_sectorAmbient, "d_sectorAmbient", CVFLAG_DO_NOT_SERIALIZE, "Current Sector Ambient.");
+#ifndef TFE_PINEDRA
 		CVAR_BOOL(s_showWireframe, "d_enableWireframe", CVFLAG_DO_NOT_SERIALIZE, "Enable wireframe rendering.");
 
 		// Remove temporarily until they do something useful again.
 		CCMD("rsetSubRenderer", console_setSubRenderer, 1, "Set the sub-renderer - valid values are: Classic_Fixed, Classic_Float, Classic_GPU.");
 		CCMD("rgetSubRenderer", console_getSubRenderer, 0, "Get the current sub-renderer.");
-
+#endif
 		// Setup performance counters.
 		TFE_COUNTER(s_maxAdjoinDepth, "Maximum Adjoin Depth");
 		TFE_COUNTER(s_maxAdjoinIndex, "Maximum Adjoin Count");
@@ -136,11 +146,16 @@ namespace TFE_Jedi
 	void renderer_destroy()
 	{
 		renderer_resetState();
+#ifndef TFE_PINEDRA
 		screenGPU_destroy();
+#endif
 	}
 
 	void renderer_reset()
 	{
+#ifdef TFE_PINEDRA_GPU
+		PinedraGpu::reset();
+#endif
 		// Reset all allocated renderers.
 		for (s32 i = 0; i < TSR_COUNT; i++)
 		{
@@ -169,15 +184,20 @@ namespace TFE_Jedi
 
 	void renderer_setType(RendererType type)
 	{
+#ifdef TFE_PINEDRA
+		// Replays can request hardware even when the graphics menu is disabled.
+		type = RENDERER_SOFTWARE;
+#endif
 		s_rendererType = type;
 		render_setResolution();
 	}
 
+#ifndef TFE_PINEDRA
 	RendererType renderer_getType()
 	{
 		return s_rendererType;
 	}
-
+#endif
 	void setupInitCameraAndLights()
 	{
 		u32 dispWidth, dispHeight;
@@ -187,7 +207,9 @@ namespace TFE_Jedi
 
 		RClassic_Fixed::setupInitCameraAndLights();
 		RClassic_Float::setupInitCameraAndLights(dispWidth, dispHeight);
+#ifndef TFE_PINEDRA
 		RClassic_GPU::setupInitCameraAndLights(dispWidth, dispHeight);
+#endif
 	}
 
 	void blitTextureToScreen(TextureData* texture, s32 x0, s32 y0)
@@ -200,6 +222,7 @@ namespace TFE_Jedi
 		RClassic_Fixed::clear3DView(framebuffer);
 	}
 		
+#ifndef TFE_PINEDRA
 	void renderer_addHudTextureCallback(TextureListCallback hudTextureCallback)
 	{
 		s_hudTextureCallbacks.push_back(hudTextureCallback);
@@ -347,12 +370,45 @@ namespace TFE_Jedi
 		}
 		return JTRUE;
 	}
+#else
+	void render_clearCachedTextures()
+	{
+#ifdef TFE_PINEDRA_GPU
+		PinedraGpu::reset();
+#endif
+	}
 
+	bool renderer_usesFloat() { return s_subRenderer == TSR_CLASSIC_FLOAT; }
+
+	JBool render_setResolution(bool)
+	{
+		const auto* graphics = TFE_Settings::getGraphicsSettings();
+		const auto next = graphics->classicFloat() ? TSR_CLASSIC_FLOAT : TSR_CLASSIC_FIXED;
+		const Vec2i size = graphics->gameResolution;
+		vfb_setMode(VFB_TEXTURE);
+		const JBool changed = vfb_setResolution(size.x, size.z);
+		// Mission setup can resize the framebuffer before selecting the renderer.
+		if (!changed && s_sectorRenderer && s_subRenderer == next) { return JFALSE; }
+		if (s_sectorRenderer && s_subRenderer != next) { s_sectorRenderer->subrendererChanged(); }
+		s_subRenderer = next;
+		s_sectorRenderer = renderer_getSectorRenderer(next);
+		if (next == TSR_CLASSIC_FLOAT) { RClassic_Float::changeResolution(size.x, size.z); }
+		else { RClassic_Fixed::changeResolution(size.x, size.z); }
+		const char* name = graphics->classicFloat() ? "Classic Float" : "Classic Fixed";
+#ifdef TFE_PINEDRA_GPU
+		if (graphics->pinedraGpu) { name = graphics->gpuName(); }
+#endif
+		TFE_System::logWrite(LOG_MSG, "Pinedra", "%s %dx%d", name, size.x, size.z);
+		return JTRUE;
+	}
+
+#endif
 	void renderer_setVisionEffect(s32 effect)
 	{
 		if (s_subRenderer == TSR_CLASSIC_FIXED) { RClassic_Fixed::setVisionEffect(effect); }
 	}
 
+#ifndef TFE_PINEDRA
 	TFE_SubRenderer getSubRenderer()
 	{
 		return s_subRenderer;
@@ -411,7 +467,13 @@ namespace TFE_Jedi
 		}
 		return JTRUE;
 	}
+#else
+	JBool setSubRenderer(TFE_SubRenderer)
+	{
+		return render_setResolution();
+	}
 
+#endif
 	void renderer_setWorldAmbient(s32 value)
 	{
 		s_worldAmbient = MAX_LIGHT_LEVEL - value;
@@ -467,7 +529,9 @@ namespace TFE_Jedi
 		// TODO: Find a cleaner alternative.
 		RClassic_Fixed::computeCameraTransform(sector, clampedPitch, yaw, camX, camY, camZ);
 		RClassic_Float::computeCameraTransform(sector, f32(clampedPitch), f32(yaw), fixed16ToFloat(camX), fixed16ToFloat(camY), fixed16ToFloat(camZ));
+#if !defined(TFE_PINEDRA) || defined(TFE_GPU_3D)
 		RClassic_GPU::computeCameraTransform(sector, f32(pitch), f32(yaw), fixed16ToFloat(camX), fixed16ToFloat(camY), fixed16ToFloat(camZ));
+#endif
 	}
 		
 	void beginRender()
@@ -500,6 +564,9 @@ namespace TFE_Jedi
 
 	void drawWorld(u8* display, RSector* sector, const u8* colormap, const u8* lightSourceRamp)
 	{
+#ifdef TFE_PINEDRA_GPU
+		PinedraGpu::begin(display, s_width, s_height);
+#endif
 		// Clear the top pixel row.
 		if (s_subRenderer != TSR_CLASSIC_GPU)
 		{
@@ -516,14 +583,21 @@ namespace TFE_Jedi
 		{
 			RClassic_Float::computeSkyOffsets();
 		}
+#ifndef TFE_PINEDRA
 		else if (s_subRenderer == TSR_CLASSIC_GPU)
 		{
 			RClassic_GPU::computeSkyOffsets();
 		}
-
+#endif
 		s_display = display;
 		s_colorMap = colormap;
 		s_lightSourceRamp = lightSourceRamp;
+#ifdef TFE_GPU_3D
+		// The desktop traversal owns visibility. Skip the software column,
+		// depth and adjoin buffers when drawing a 3D frame.
+		s_drawnObjCount = 0;
+		if (PinedraGpu::drawWorld3D(sector)) return;
+#endif
 		if (s_subRenderer != TSR_CLASSIC_GPU)
 		{
 			clear1dDepth();

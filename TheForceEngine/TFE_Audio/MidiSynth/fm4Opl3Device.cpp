@@ -11,6 +11,7 @@
 //   library in TFE, which is already quite large.
 ///////////////////////////////////////////////////////////////
 #include "fm4Opl3Device.h"
+#include "../audioRate.h"
 #include "fm4Tables.h"
 #include "opl3.h"
 #include <TFE_Audio/midi.h>
@@ -55,7 +56,7 @@ namespace TFE_Audio
 		FM4_Port      = 0x388,
 		FM4_MaxVolume = 127,
 		FM4_OutputCount = 1,
-		FM4_SampleRate  = 44100,
+		FM4_SampleRate  = TFE_AUDIO_RATE,
 		FM4_DrumChannel = 9,
 		FM4_PitchCenter = 0x2000,
 		FM4_MaxAtten = 0x3f,

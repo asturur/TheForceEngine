@@ -66,7 +66,18 @@ if(ENABLE_TFE)
 		set_target_properties(tfe PROPERTIES OUTPUT_NAME "theforceengine")
 	endif()
 
-	if(UNIX)
+	if(PINEDRA_SDK)
+		target_include_directories(tfe PRIVATE "${PINEDRA_SDK}/include/SDL2" "${PINEDRA_SDK}/include"
+			"${PINEDRA_SDK}/sdl2/include/SDL2" "${PINEDRA_SDK}/sdl2/include")
+		target_compile_definitions(tfe PRIVATE TFE_PINEDRA)
+		target_compile_options(tfe PRIVATE -fwrapv -fno-strict-aliasing)
+		target_link_libraries(tfe PRIVATE "${PINEDRA_SDK}/lib/libSDL2.so"
+			"${PINEDRA_SDK}/lib/libSDL2_image.so" "${PINEDRA_SDK}/lib/libGL.so" pthread dl m)
+		if(NOT TFE_PINEDRA_PROFILE)
+			target_link_options(tfe PRIVATE -s)
+		endif()
+		set_target_properties(tfe PROPERTIES SKIP_BUILD_RPATH TRUE OUTPUT_NAME darkforces-mister)
+	elseif(UNIX)
 		set(THREADS_PREFER_PTHREAD_FLAG ON)
 		find_package(Threads REQUIRED)
 		find_package(PkgConfig REQUIRED)
@@ -139,6 +150,13 @@ if(ENABLE_TFE)
 	target_include_directories(tfe PRIVATE TheForceEngine)
 
 	add_subdirectory(TheForceEngine/)
+	if(PINEDRA_SDK)
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/port/game.cmake")
+			include("${CMAKE_CURRENT_SOURCE_DIR}/port/game.cmake")
+		else()
+			include("${CMAKE_CURRENT_SOURCE_DIR}/../port/game.cmake")
+		endif()
+	endif()
 endif()
 
 ### installation ###

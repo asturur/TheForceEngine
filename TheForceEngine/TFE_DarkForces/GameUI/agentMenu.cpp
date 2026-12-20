@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#endif
 #include <cstring>
 
 #include "agentMenu.h"
@@ -152,6 +155,23 @@ namespace TFE_DarkForces
 	///////////////////////////////////////////
 	void agentMenu_update()
 	{
+#ifdef TFE_PINEDRA
+		if (s_newAgentDlg || s_removeAgentDlg || s_quitConfirmDlg)
+		{
+			if (PinedraPad::cancel()) TFE_Input::setKeyPress(KEY_ESCAPE);
+			else if (PinedraPad::accept()) TFE_Input::setKeyPress(s_removeAgentDlg ? s_langKeys->k_yes : KEY_RETURN);
+		}
+		else
+		{
+			const int vertical = PinedraPad::vertical();
+			if (vertical) TFE_Input::setBufferedKey(vertical > 0 ? KEY_DOWN : KEY_UP);
+			if (PinedraPad::horizontal()) TFE_Input::setBufferedKey(KEY_RIGHT);
+			if (PinedraPad::cancel()) TFE_Input::setKeyPress(KEY_D);
+			else if (TFE_Input::buttonPressed(CONTROLLER_BUTTON_X) || (PinedraPad::accept() && !s_agentCount))
+				TFE_Input::setKeyPress(KEY_N);
+			else if (PinedraPad::accept()) TFE_Input::setKeyPress(KEY_RETURN);
+		}
+#endif
 		if (s_newAgentDlg)
 		{
 			updateNewAgentDlg();
@@ -299,6 +319,13 @@ namespace TFE_DarkForces
 						s_newAgentDlg = JTRUE;
 						memset(s_newAgentName, 0, 32);
 						s_editBox.cursor = 0;
+#ifdef TFE_PINEDRA
+						if (PinedraPad::accept() || TFE_Input::buttonPressed(CONTROLLER_BUTTON_X))
+						{
+							snprintf(s_newAgentName, sizeof(s_newAgentName), "Agent %d", int(s_agentCount + 1));
+							s_editBox.cursor = (s32)strlen(s_newAgentName);
+						}
+#endif
 						s_editBox.inputField = s_newAgentName;
 						s_editBox.maxLen = 16;
 					} break;
@@ -588,6 +615,22 @@ namespace TFE_DarkForces
 
 	void updateNewAgentDlg()
 	{
+#ifdef TFE_PINEDRA
+		// Left/right moves the cursor. Up/down cycles letters and X deletes.
+		const int len = (int)strlen(s_newAgentName);
+		if (PinedraPad::horizontal() < 0 && s_editBox.cursor > 0) --s_editBox.cursor;
+		if (PinedraPad::horizontal() > 0 && s_editBox.cursor < len) ++s_editBox.cursor;
+		if (TFE_Input::buttonPressed(CONTROLLER_BUTTON_X)) TFE_Input::setBufferedKey(KEY_BACKSPACE);
+		int step = PinedraPad::vertical();
+		if (step && s_editBox.cursor < s_editBox.maxLen)
+		{
+			static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
+			char& ch = s_newAgentName[s_editBox.cursor];
+			const char* found = ch ? strchr(letters, ch) : nullptr;
+			int n = sizeof(letters)-1;
+			ch = letters[found ? (int(found-letters)+step+n)%n : 0];
+		}
+#endif
 		updateEditBox(&s_editBox);
 
 		if (TFE_Input::keyPressed(KEY_RETURN) || TFE_Input::keyPressed(KEY_KP_ENTER))

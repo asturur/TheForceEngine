@@ -847,8 +847,9 @@ namespace TFE_Input
 		// Ensure we are always in GPU mode for consistency
 		TFE_Settings_Graphics* graphicSetting = TFE_Settings::getGraphicsSettings();
 		replayGraphicsType = graphicSetting->rendererIndex;
+#ifndef TFE_PINEDRA
 		graphicSetting->rendererIndex = 1;
-
+#endif
 		// Preserve the original smoothDeltaTime option
 		// Disable useSmoothDeltaTime for now.
 		// TODO: Add a new version that allows this setting?

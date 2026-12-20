@@ -6,6 +6,11 @@
 #include <TFE_Settings/gameSourceData.h>
 #include <TFE_Memory/memoryRegion.h>
 
+#if defined(TFE_GPU_3D)
+void reticle_enable(bool enable);
+#elif defined(TFE_PINEDRA)
+inline void reticle_enable(bool) {}
+#else
 bool reticle_init();
 void reticle_destroy();
 
@@ -19,3 +24,4 @@ u32  reticle_getShape();
 u32  reticle_getShapeCount();
 void reticle_getColor(f32* color);
 f32  reticle_getScale();
+#endif

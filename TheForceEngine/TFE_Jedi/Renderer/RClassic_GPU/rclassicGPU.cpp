@@ -1,4 +1,7 @@
 #include <cstring>
+#ifdef TFE_GPU_3D
+#include "PinedraVideo.h"
+#endif
 
 #include <TFE_System/math.h>
 #include <TFE_Jedi/Level/level.h>
@@ -87,6 +90,13 @@ namespace RClassic_GPU
 		s_cameraProj = TFE_Math::computeProjMatrixExplicit(2.0f*s_rcfltState.focalLength / f32(s_width),
 			2.0f*s_rcfltState.focalLenAspect / f32(s_height), 0.01f, 4096.0f);
 
+#ifdef TFE_GPU_3D
+		// Widen the horizontal FOV before portal culling. Keep TFE's 400-line
+		// vertical projection and the original 640-wide UI coordinate system.
+		DisplayInfo output;
+		TFE_RenderBackend::getDisplayInfo(&output);
+		s_cameraProj.m0.x *= PinedraVideo::projectionScale(output.width, output.height);
+#endif
 		f32 sinYaw, cosYaw, sinPitch, cosPitch;
 		sinCosFlt(-yaw, &sinYaw, &cosYaw);
 		sinCosFlt(-pitch, &sinPitch, &cosPitch);

@@ -18,7 +18,12 @@ namespace TFE_Input
 		INPUT_ADD_DEADZONE  = 0x00020002,
 		INPUT_ADD_HIGH_DEF  = 0x00020003,
 		INPUT_DEMO_CONFIG   = 0x00020004,
+#ifdef TFE_PINEDRA
+		INPUT_PAD_MENUS = 0x00020005,
+		INPUT_CUR_VERSION = INPUT_PAD_MENUS
+#else
 		INPUT_CUR_VERSION = INPUT_DEMO_CONFIG
+#endif
 	};
 
 	static const char* c_inputRemappingName = "tfe_input_remapping.bin";
@@ -129,6 +134,44 @@ namespace TFE_Input
 
 	static InputConfig s_inputConfig = { 0 };
 	static ActionState s_actions[IA_COUNT];
+#ifdef TFE_PINEDRA
+	static InputBinding s_padMenuBinds[] =
+	{
+		{ IADF_MENU_TOGGLE, ITYPE_CONTROLLER, CONTROLLER_BUTTON_START },
+		{ IAS_SYSTEM_MENU,  ITYPE_CONTROLLER, CONTROLLER_BUTTON_BACK },
+		{ IADF_PDA_TOGGLE,  ITYPE_CONTROLLER, CONTROLLER_BUTTON_LEFTSTICK },
+	};
+
+	// Existing installations have the desktop bindings. Only fill unassigned
+	// buttons and migrate once so removing a default in Input stays effective.
+	static void addPadMenus()
+	{
+		for (auto& binding : s_padMenuBinds)
+		{
+			bool used = false;
+			u32 slot = s_inputConfig.bindCount;
+			for (u32 i = 0; i < s_inputConfig.bindCount; ++i)
+			{
+				const auto& b = s_inputConfig.binds[i];
+				if (b.type != ITYPE_CONTROLLER) continue;
+				if (b.ctrlBtn == binding.ctrlBtn) { used = true; break; }
+				// Input shows only two slots. Keep the desktop shortcut as a
+				// secondary alias behind the keyboard and MiSTer bindings.
+				if (b.action == binding.action &&
+					((b.action == IAS_SYSTEM_MENU && b.ctrlBtn == CONTROLLER_BUTTON_RIGHTSTICK) ||
+					 (b.action == IADF_MENU_TOGGLE && b.ctrlBtn == CONTROLLER_BUTTON_GUIDE))) slot = i;
+			}
+			if (used) continue;
+			if (slot < s_inputConfig.bindCount)
+			{
+				InputBinding alias = s_inputConfig.binds[slot];
+				s_inputConfig.binds[slot] = binding;
+				inputMapping_addBinding(&alias);
+			}
+			else inputMapping_addBinding(&binding);
+		}
+	}
+#endif
 	int replayCounter = 0;
 	int maxReplayCounter = 0;
 	vector <KeyboardCode> currentKeys;
@@ -300,6 +343,9 @@ namespace TFE_Input
 			inputMapping_addBinding(&s_defaultKeyboardBinds[IADF_DEMO_SLOWDOWN]);
 		}
 
+#ifdef TFE_PINEDRA
+		if (version < INPUT_PAD_MENUS) addPadMenus();
+#endif
 		return true;
 	}
 
@@ -327,6 +373,9 @@ namespace TFE_Input
 		{
 			inputMapping_addBinding(&s_defaultControllerBinds[i]);
 		}
+#ifdef TFE_PINEDRA
+		addPadMenus();
+#endif
 	}
 
 	void inputMapping_endFrame()

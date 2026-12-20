@@ -1,3 +1,6 @@
+#ifdef TFE_GPU_3D
+#include "PinedraVideo.h"
+#endif
 #include <cstring>
 
 #include "menu.h"
@@ -62,6 +65,11 @@ namespace TFE_DarkForces
 
 		s32 mx, my;
 		TFE_Input::getMousePos(&mx, &my);
+#ifdef TFE_GPU_3D
+		// Native menus use a centered 4:3 canvas, even in a wide window.
+		mx -= PinedraVideo::margin(displayInfo.width, displayInfo.height);
+		displayInfo.width = PinedraVideo::canvasWidth(displayInfo.height);
+#endif
 		s_cursorPosAccum = { 12*mx/10, my };	// Account for 320x200 in 4:3 scaling.
 		
 		// Load the replay PDA positions. 

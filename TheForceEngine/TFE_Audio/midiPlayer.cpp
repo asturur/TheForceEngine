@@ -533,6 +533,11 @@ namespace TFE_MidiPlayer
 			}
 
 			SDL_UnlockMutex(s_midiThreadMutex);
+#ifdef TFE_PINEDRA
+			// Share the ARM core with the game. The accumulator above uses
+			// elapsed time and dispatches any ticks due after the sleep.
+			TFE_System::sleep(1);
+#endif
 			runThread = s_runMusicThread.load();
 		};
 		

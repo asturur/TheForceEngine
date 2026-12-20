@@ -1,4 +1,7 @@
 #include <cstring>
+#if defined(TFE_PINEDRA) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #include <TFE_System/profiler.h>
 #include <TFE_Asset/modelAsset_jedi.h>
@@ -253,7 +256,22 @@ namespace TFE_Jedi
 			TFE_ZONE_BEGIN(secXform, "Sector Vertex Transform");
 				vec2_fixed* vtxWS = s_curSector->verticesWS;
 				vec2_float* vtxVS = cachedSector->verticesVS;
-				for (s32 v = 0; v < s_curSector->vertexCount; v++)
+				s32 v = 0;
+#if defined(TFE_PINEDRA) && defined(__ARM_NEON)
+				// Four interleaved X/Z pairs per batch, preserving scalar operation order.
+				static_assert(sizeof(vec2_fixed) == 2 * sizeof(s32) && sizeof(vec2_float) == 2 * sizeof(f32));
+				for (; v + 4 <= s_curSector->vertexCount; v += 4, vtxWS += 4, vtxVS += 4)
+				{
+					const int32x4x2_t world = vld2q_s32(&vtxWS->x);
+					const float32x4_t x = vcvtq_n_f32_s32(world.val[0], 16);
+					const float32x4_t z = vcvtq_n_f32_s32(world.val[1], 16);
+					float32x4x2_t view;
+					view.val[0] = vaddq_f32(vmlaq_n_f32(vmulq_n_f32(x, s_rcfltState.cosYaw), z, s_rcfltState.sinYaw), vdupq_n_f32(s_rcfltState.cameraTrans.x));
+					view.val[1] = vaddq_f32(vmlaq_n_f32(vmulq_n_f32(x, s_rcfltState.negSinYaw), z, s_rcfltState.cosYaw), vdupq_n_f32(s_rcfltState.cameraTrans.z));
+					vst2q_f32(&vtxVS->x, view);
+				}
+#endif
+				for (; v < s_curSector->vertexCount; v++)
 				{
 					const f32 x = fixed16ToFloat(vtxWS->x);
 					const f32 z = fixed16ToFloat(vtxWS->z);
@@ -687,6 +705,15 @@ namespace TFE_Jedi
 
 	void TFE_Sectors_Float::freeCachedData()
 	{
+#ifdef TFE_PINEDRA
+		// The level arena outlives an in-game renderer change.
+		for (u32 i = 0; i < m_cachedSectorCount; ++i)
+		{
+			level_free(m_cachedSectors[i].verticesVS);
+			level_free(m_cachedSectors[i].objPosVS);
+			level_free(m_cachedSectors[i].cachedWalls);
+		}
+#endif
 		level_free(m_cachedSectors);
 		m_cachedSectors = nullptr;
 		m_cachedSectorCount = 0;

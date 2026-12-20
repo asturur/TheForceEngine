@@ -1,3 +1,6 @@
+#ifdef TFE_GPU_PROBE
+#include "PinedraGpu.h"
+#endif
 #include <TFE_Jedi/Math/fixedPoint.h>
 #include <TFE_Jedi/Level/rtexture.h>
 #include "rsectorFloat.h"
@@ -79,8 +82,26 @@ namespace RClassic_Float
 				
 	// This produces functionally identical results to the original but splits apart the U/V and dUdx/dVdx into seperate variables
 	// to account for C vs ASM differences.
+#ifdef TFE_PINEDRA
+	// Original 64x64 flats wrap every 64 texels. Keep the 20 fractional
+	// bits and compute the two six-bit coordinates in ARM registers.
+	template<bool lit>
+	static inline void drawFlat64()
+	{
+		u32 u = u32(s_scanlineU0), v = u32(s_scanlineV0);
+		const u32 du = u32(s_scanline_dUdX), dv = u32(s_scanline_dVdX);
+		for (s32 i = s_scanlineWidth - 1; i >= 0; --i, u += du, v += dv)
+		{
+			const u8 color = s_ftexImage[(((u >> 20) & 63) << 6) | ((v >> 20) & 63)];
+			s_scanlineOut[i] = lit ? s_scanlineLight[color] : color;
+		}
+	}
+#endif
 	void drawScanline()
 	{
+#ifdef TFE_PINEDRA
+		if (s_ftexWidthMask == 63 && s_ftexHeightMask == 63) { return drawFlat64<true>(); }
+#endif
 		const fixed44_20 dVdX = s_scanline_dVdX;
 		const fixed44_20 dUdX = s_scanline_dUdX;
 		fixed44_20 V = s_scanlineV0;
@@ -96,6 +117,9 @@ namespace RClassic_Float
 
 	void drawScanline_Fullbright()
 	{
+#ifdef TFE_PINEDRA
+		if (s_ftexWidthMask == 63 && s_ftexHeightMask == 63) { return drawFlat64<false>(); }
+#endif
 		const fixed44_20 dVdX = s_scanline_dVdX;
 		const fixed44_20 dUdX = s_scanline_dUdX;
 		fixed44_20 V = s_scanlineV0;
@@ -159,6 +183,9 @@ namespace RClassic_Float
 	
 	void flat_drawCeiling(SectorCached* sectorCached, EdgePairFloat* edges, s32 count)
 	{
+#ifdef TFE_GPU_PROBE
+		if (PinedraGpu::plane(*sectorCached->sector->ceilTex, sectorCached, edges, count, false)) { return; }
+#endif
 		f32 textureOffsetU = s_rcfltState.cameraPos.x - sectorCached->ceilOffset.x;
 		f32 textureOffsetV = sectorCached->ceilOffset.z - s_rcfltState.cameraPos.z;
 
@@ -223,6 +250,9 @@ namespace RClassic_Float
 		
 	void flat_drawFloor(SectorCached* sectorCached, EdgePairFloat* edges, s32 count)
 	{
+#ifdef TFE_GPU_PROBE
+		if (PinedraGpu::plane(*sectorCached->sector->floorTex, sectorCached, edges, count, true)) { return; }
+#endif
 		f32 textureOffsetU = s_rcfltState.cameraPos.x - sectorCached->floorOffset.x;
 		f32 textureOffsetV = sectorCached->floorOffset.z - s_rcfltState.cameraPos.z;
 
@@ -300,6 +330,9 @@ namespace RClassic_Float
 		drawScanline_Fullbright_Trans
 	};
 
+#ifdef TFE_GPU_PROBE
+	static TextureData* s_modelPlane;
+#endif
 	static f32 s_poly_offsetX;
 	static f32 s_poly_offsetZ;
 
@@ -312,6 +345,9 @@ namespace RClassic_Float
 		
 	void flat_preparePolygon(f32 heightOffset, f32 offsetX, f32 offsetZ, TextureData* texture)
 	{
+#ifdef TFE_GPU_PROBE
+		s_modelPlane = texture;
+#endif
 		s_poly_offsetX = s_rcfltState.cameraPos.x - offsetX;
 		s_poly_offsetZ = offsetZ - s_rcfltState.cameraPos.z;
 
@@ -356,6 +392,10 @@ namespace RClassic_Float
 		s_scanline_dUdX =  floatToFixed20(s_poly_cosYawHOffset*worldTexelScaleAspect);
 
 		s_scanlineLight = computeLighting(z, 0);
+#ifdef TFE_GPU_PROBE
+		if (PinedraGpu::modelPlane(s_modelPlane, s_scanlineLight, x0, x1, y, trans,
+			s_scanlineU0, s_scanlineV0, s_scanline_dUdX, s_scanline_dVdX)) { return; }
+#endif
 		const s32 index = (!s_scanlineLight) + trans*2;
 		c_scanlineDrawFunc[index]();
 	}

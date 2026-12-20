@@ -1,5 +1,6 @@
 #include "soundFontDevice.h"
 #include <TFE_Audio/midi.h>
+#include "../audioRate.h"
 #include <TFE_FileSystem/filestream.h>
 #include <algorithm>
 #include <assert.h>
@@ -14,7 +15,7 @@ namespace TFE_Audio
 		SFD_MAX_VOICES   = 512,
 		SFD_DRUM_CHANNEL = 9,
 		SFD_DRUM_BANK    = 128,
-		SFD_SAMPLE_RATE  = 44100,
+		SFD_SAMPLE_RATE  = TFE_AUDIO_RATE,
 	};
 	static const char* c_SFD_Name = "SF2 Synthesized Midi";
 	static const char* c_defaultOutput = "Roland SC-55";

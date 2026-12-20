@@ -1,4 +1,6 @@
 # The Force Engine (TFE)
+
+**MiSTer / Pinedra** — [Dark Forces build and controls](port/README.md)
 * [Website](https://theforceengine.github.io/)
 * [Release Downloads](https://theforceengine.github.io/downloads.html)
 * [Forums](https://the-force-engine.freeforums.net/)

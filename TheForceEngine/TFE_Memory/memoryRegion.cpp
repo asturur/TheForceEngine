@@ -1,3 +1,4 @@
+#include <cinttypes>
 #include <cstring>
 
 #include "memoryRegion.h"
@@ -780,7 +781,7 @@ namespace TFE_Memory
 			return false;
 		}
 		region->blockCount++;
-		TFE_System::logWrite(LOG_MSG, "MemoryRegion", "Allocated new memory block in region '%s' - new size is %u blocks, total size is '%u'", region->name, region->blockCount, region->blockSize * region->blockCount);
+		TFE_System::logWrite(LOG_MSG, "MemoryRegion", "Allocated new memory block in region '%s' - new size is %" PRIu64 " blocks, total size is '%" PRIu64 "'", region->name, region->blockCount, region->blockSize * region->blockCount);
 
 		MemoryBlock* block = region->memBlocks[blockIndex];
 		block->sizeFree = u32(region->blockSize);

@@ -523,7 +523,7 @@ namespace TFE_FrontEndUI
 
 		ImVec4 infoColor = ImVec4(0.2f, 0.8f, 0.4f, 1.0f);  // RGBA
 
-		ImGui::TextColored(infoColor, "Showing %lu out of %lu mods.", s_filteredMods.size(), s_mods.size());
+		ImGui::TextColored(infoColor, "Showing %zu out of %zu mods.", s_filteredMods.size(), s_mods.size());
 
 		ImGui::Separator();
 

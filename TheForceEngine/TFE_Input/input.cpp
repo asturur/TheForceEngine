@@ -1,3 +1,7 @@
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#include "PinedraPointer.h"
+#endif
 #include <TFE_Input/input.h>
 #include <TFE_FileSystem/filestream.h>
 #include <TFE_System/system.h>
@@ -55,6 +59,10 @@ namespace TFE_Input
 	////////////////////////////////////////////////////////
 	void endFrame()
 	{
+#ifdef TFE_PINEDRA
+		PinedraPad::endFrame();
+		PinedraPad::pointer().pressed = false;
+#endif
 		s_mouseWheel[0] = 0;
 		s_mouseWheel[1] = 0;
 		memset(s_buttonPressed, 0, CONTROLLER_BUTTON_COUNT);
@@ -362,11 +370,19 @@ namespace TFE_Input
 
 	bool mouseDown(MouseButton button)
 	{
+#ifdef TFE_PINEDRA
+		const auto& cursor = PinedraPad::pointer();
+		if (button == MBUTTON_LEFT && cursor.nativeInput && cursor.down) return true;
+#endif
 		return s_mouseDown[button] != 0;
 	}
 
 	bool mousePressed(MouseButton button)
 	{
+#ifdef TFE_PINEDRA
+		const auto& cursor = PinedraPad::pointer();
+		if (button == MBUTTON_LEFT && cursor.nativeInput && cursor.pressed) return true;
+#endif
 		return s_mousePressed[button] != 0;
 	}
 

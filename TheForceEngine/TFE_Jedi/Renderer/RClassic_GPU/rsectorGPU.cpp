@@ -1,3 +1,7 @@
+#ifdef TFE_GPU_3D
+#include <memory>
+#include <vector>
+#endif
 #include <cstring>
 
 #include <TFE_System/profiler.h>
@@ -79,6 +83,7 @@ namespace TFE_Jedi
 		Frustum  frustum;
 		RWall*   wall;
 	};
+#ifndef TFE_GPU_3D
 	struct ShaderInputsGPU
 	{
 		s32 cameraPosId;
@@ -116,6 +121,7 @@ namespace TFE_Jedi
 #endif
 
 	static IndexBuffer s_indexBuffer;
+#endif
 	static GPUCachedSector* s_cachedSectors;
 	static bool s_enableDebug = false;
 
@@ -128,6 +134,7 @@ namespace TFE_Jedi
 	static Vec2f  s_rangeSrc[2];
 	static Segment s_wallSegments[2048];
 
+#ifndef TFE_GPU_3D
 	static bool s_trueColor = false;
 	static bool s_mipmapping = false;
 	static bool s_forceTextureUpdate = false;
@@ -142,6 +149,7 @@ namespace TFE_Jedi
 	};
 
 	static ShaderSettingsSGPU s_shaderSettings = {};
+#endif
 	static RSector* s_clipSector;
 	static Vec3f s_clipObjPos;
 
@@ -155,6 +163,7 @@ namespace TFE_Jedi
 	extern Vec3f s_cameraDirXZ;
 	extern Vec3f s_cameraRight;
 	extern s32   s_displayCurrentPortalId;
+#ifndef TFE_GPU_3D
 	extern ShaderBuffer s_displayListPlanesGPU;
 		
 	bool loadSpriteShader(s32 defineCount, ShaderDefine* defines)
@@ -1099,6 +1108,21 @@ namespace TFE_Jedi
 		srcSector->dirtyFlags = SDF_NONE;
 	}
 
+#else
+
+	// Pinedra consumes the desktop traversal as it emits visible segments.
+	// Keep only the data used by the CPU, without allocating shader buffers.
+	s32 s_maxPortals = 4096, s_maxWallSeg = 4096;
+	s32 s_portalsTraversed, s_wallSegGenerated;
+	s32 s_displayCurrentPortalId;
+
+	static void updateCachedSector(RSector* sector, u32&)
+	{
+		auto& cached = s_cachedSectors[sector->index];
+		cached.floorHeight = fixed16ToFloat(sector->floorHeight);
+		cached.ceilingHeight = fixed16ToFloat(sector->ceilingHeight);
+	}
+#endif
 	s32 traversal_addPortals(RSector* curSector)
 	{
 		// Add portals to the list to process for the sector.
@@ -1122,9 +1146,16 @@ namespace TFE_Jedi
 
 			// Clip the portal by the current frustum, and return if it is culled.
 			// Note that the near plane is ignored since portals can overlap and intersect in vanilla.
+#ifdef TFE_GPU_3D
+			static Polygon clippedPortal;
+#else
 			Polygon clippedPortal;
+#endif
 			if (frustum_clipQuadToFrustum(p0, p1, &clippedPortal, true/*ignoreNearPlane*/))
 			{
+#ifdef TFE_GPU_3D
+				if (s_portalListCount >= s_maxPortals || clippedPortal.vertexCount >= FRUSTUM_PLANE_MAX) break;
+#endif
 				Portal* portalOut = &s_portalList[s_portalListCount];
 				s_portalListCount++;
 
@@ -1158,6 +1189,7 @@ namespace TFE_Jedi
 		SegmentClipped* segment = sbuffer_get();
 		while (segment && s_wallSegGenerated < s_maxWallSeg)
 		{
+#ifndef TFE_GPU_3D
 			// DEBUG
 			if (s_enableDebug)
 			{
@@ -1165,6 +1197,7 @@ namespace TFE_Jedi
 					segment->seg->portalY0, segment->seg->portalY1, segment->seg->portal);
 			}
 
+#endif
 			sdisplayList_addSegment(curSector, &s_cachedSectors[curSector->index], segment, forceTreatAsSolid);
 			s_wallSegGenerated++;
 			segment = segment->next;
@@ -1445,6 +1478,9 @@ namespace TFE_Jedi
 			}
 
 			// Add a new segment.
+#ifdef TFE_GPU_3D
+			if (segCount + 2 > TFE_ARRAYSIZE(s_wallSegments)) break;
+#endif
 			Segment* seg = &s_wallSegments[segCount];
 			Vec2f v0 = { x0, z0 }, v1 = { x1, z1 }, heights = { y0, y1 }, portalHeights = { portalY0, portalY1 };
 			if (!createNewSegment(seg, w, isPortal, v0, v1, heights, portalHeights, wallNormal))
@@ -1550,7 +1586,11 @@ namespace TFE_Jedi
 		}
 
 		// Clip against the current wall segments and the portal XZ extents.
+#ifdef TFE_GPU_3D
+		static SegmentClipped dstSegs[1024]; // Consumed before visiting the next object.
+#else
 		SegmentClipped dstSegs[1024];
+#endif
 		const s32 segCount = sbuffer_clipSegmentToBuffer(points[0], points[1], s_rangeCount, s_range, s_rangeSrc, 1024, dstSegs, clipRule);
 		if (!segCount) { return; }
 
@@ -1577,6 +1617,7 @@ namespace TFE_Jedi
 		
 	void addSectorObjects(RSector* curSector, RSector* prevSector, s32 portalId, s32 prevPortalId)
 	{
+#ifndef TFE_GPU_3D
 		// Decide how to clip objects.
 		// Which top and bottom edges are we going to use to clip objects?
 		s32 topPortal = portalId;
@@ -1620,6 +1661,10 @@ namespace TFE_Jedi
 			portalInfo = objectPortalPlanes_add(planeCount, outPlanes);
 		}
 
+#else
+		// The fixed-function pass clips against the current portal directly.
+		const u32 portalInfo = 0;
+#endif
 		f32 ambient = (s_flatLighting) ? f32(s_flatAmbient) : fixed16ToFloat(curSector->ambient);
 		const Vec2f floorOffset = { fixed16ToFloat(curSector->floorOffset.x), fixed16ToFloat(curSector->floorOffset.z) };
 		const Vec2f ceilOffset = { fixed16ToFloat(curSector->ceilOffset.x), fixed16ToFloat(curSector->ceilOffset.z) };
@@ -1712,6 +1757,9 @@ namespace TFE_Jedi
 		Portal* portal = &s_portalList[portalStart];
 		for (s32 p = 0; p < portalCount && s_portalsTraversed < s_maxPortals; p++, portal++)
 		{
+#ifdef TFE_GPU_3D
+			if (level + 1 >= FRUSTUM_STACK_SIZE) break;
+#endif
 			frustum_push(portal->frustum);
 			level++;
 			s_portalsTraversed++;
@@ -1719,7 +1767,9 @@ namespace TFE_Jedi
 			// Add a portal to the display list.
 			Vec3f corner0 = { portal->v0.x, portal->y0, portal->v0.z };
 			Vec3f corner1 = { portal->v1.x, portal->y1, portal->v1.z };
+#ifndef TFE_GPU_3D
 			if (sdisplayList_addPortal(corner0, corner1, parentPortalId))
+#endif
 			{
 				portal->wall->drawFrame = s_gpuFrame;
 				traverseSector(portal->next, curSector, portal->wall, parentPortalId, level, uploadFlags, portal->v0, portal->v1);
@@ -1761,15 +1811,18 @@ namespace TFE_Jedi
 			s_cameraDirXZ.z = 0.0f;
 		}
 
+#ifndef TFE_GPU_3D
 		sdisplayList_clear();
 		sprdisplayList_clear();
 		model_drawListClear();
 		objectPortalPlanes_clear();
 
+#endif
 		updateCachedSector(sector, uploadFlags);
 		traverseSector(sector, nullptr, nullptr, 0, level, uploadFlags, startView[0], startView[1]);
 		frustum_pop();
 
+#ifndef TFE_GPU_3D
 		// Fixup the transparencies if using bilinear filtering.
 		const TFE_Settings_Graphics* graphics = TFE_Settings::getGraphicsSettings();
 		if (graphics->colorMode == COLORMODE_TRUE_COLOR && graphics->useBilinear)
@@ -1782,6 +1835,7 @@ namespace TFE_Jedi
 		model_drawListFinish();
 		objectPortalPlanes_finish();
 
+#endif
 		// Set the sector ambient for future lighting.
 		if (s_flatLighting)
 		{
@@ -1794,6 +1848,24 @@ namespace TFE_Jedi
 		s_scaledAmbient = (s_sectorAmbient >> 1) + (s_sectorAmbient >> 2) + (s_sectorAmbient >> 3);
 		s_sectorAmbientFraction = s_sectorAmbient << 11;	// fraction of ambient compared to max.
 
+#ifdef TFE_GPU_3D
+		return true;
+	}
+
+	void pinedra_traverseScene(RSector* sector)
+	{
+		// Portal addresses must stay stable across recursive calls. Reserve only the
+		// traversal limit, instead of the desktop display list's 65536 entries.
+		static std::unique_ptr<Portal[]> portals(new Portal[s_maxPortals]);
+		static std::vector<GPUCachedSector> sectors;
+		sectors.resize(s_levelState.sectorCount);
+		s_cachedSectors = sectors.data();
+		s_portalList = portals.get();
+		s_gpuFrame = s_drawFrame;
+		frustum_clearStack();
+		traverseScene(sector);
+	}
+#else
 		if (uploadFlags & UPLOAD_SECTORS)
 		{
 			s_sectorGpuBuffer.update(s_gpuSourceData.sectors, s_gpuSourceData.sectorSize);
@@ -2238,4 +2310,5 @@ namespace TFE_Jedi
 		assert(success);
 		return success;
 	}
+#endif
 }

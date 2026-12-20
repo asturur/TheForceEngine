@@ -70,6 +70,9 @@ namespace TFE_Jedi
 	// thread and then blit the results in the main thread.
 	// Returns false if tasks cannot be run due to the time interval.
 	JBool task_run();
+#ifdef TFE_PINEDRA
+	void task_waitForTick();
+#endif
 	JBool task_canRun();
 	void task_setDefaults();
 	void task_setMinStepInterval(f64 minIntervalInSec);

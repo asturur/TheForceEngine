@@ -1,5 +1,12 @@
 // main.cpp : Defines the entry point for the application.
 #include "version.h"
+#ifdef TFE_PINEDRA
+#include "PinedraPointer.h"
+#ifdef TFE_GPU_3D
+#include "PinedraVideo.h"
+#endif
+#include <TFE_DarkForces/darkForcesMain.h>
+#endif
 #include <SDL.h>
 #include <TFE_System/types.h>
 #include <TFE_System/profiler.h>
@@ -86,6 +93,25 @@ bool validatePath();
 
 void handleEvent(SDL_Event& Event)
 {
+#ifdef TFE_PINEDRA
+	auto& cursor = PinedraPad::pointer();
+	if (cursor.target != PinedraPad::Pointer::Off)
+	{
+		if (Event.type == SDL_CONTROLLERBUTTONDOWN && Event.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK)
+		{
+			cursor.click(true);
+			return; // R3 opens options only during play.
+		}
+		if (Event.type == SDL_CONTROLLERBUTTONUP && Event.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK)
+			cursor.click(false);
+		if (Event.type == SDL_MOUSEMOTION && !cursor.down && (Event.motion.xrel || Event.motion.yrel))
+		{
+			cursor.active = false;
+			cursor.x = Event.motion.x;
+			cursor.y = Event.motion.y;
+		}
+	}
+#endif
 	TFE_Ui::setUiInput(&Event);
 	TFE_Settings_Window* windowSettings = TFE_Settings::getWindowSettings();
 
@@ -103,6 +129,9 @@ void handleEvent(SDL_Event& Event)
 				TFE_RenderBackend::resize(Event.window.data1, Event.window.data2);
 			}
 		} break;
+#ifndef TFE_PINEDRA
+		// On Pinedra ImGui's SDL backend opens player one and owns its
+		// lifetime, including hotplug. Do not acquire extra references.
 		case SDL_CONTROLLERDEVICEADDED:
 		{
 			const s32 cIdx = Event.cdevice.which;
@@ -116,6 +145,7 @@ void handleEvent(SDL_Event& Event)
 				SDL_GameControllerOpen(0);
 			}
 		} break;
+#endif
 		case SDL_MOUSEBUTTONDOWN:
 		{
 			TFE_Input::setMouseButtonDown(MouseButton(Event.button.button - SDL_BUTTON_LEFT));
@@ -147,6 +177,7 @@ void handleEvent(SDL_Event& Event)
 				const KeyboardCode code = KeyboardCode(Event.key.keysym.scancode);
 				TFE_Input::setKeyUp(KeyboardCode(Event.key.keysym.scancode));
 
+#ifndef TFE_PINEDRA
 				// Fullscreen toggle.
 				bool altHeld = TFE_Input::keyDown(KEY_LALT) || TFE_Input::keyDown(KEY_RALT);
 				if (code == KeyboardCode::KEY_F11 || (code == KeyboardCode::KEY_RETURN && altHeld))
@@ -154,6 +185,7 @@ void handleEvent(SDL_Event& Event)
 					windowSettings->fullscreen = !windowSettings->fullscreen;
 					TFE_RenderBackend::enableFullscreen(windowSettings->fullscreen);
 				}				
+#endif
 			}
 		} break;
 		case SDL_TEXTINPUT:
@@ -260,6 +292,25 @@ bool sdlInit()
 		s_displayHeight = std::min(s_displayHeight, (u32)mode.h);
 	}
 
+#ifdef TFE_PINEDRA
+	const char* profile = SDL_getenv("PND_MODE");
+	const bool crt = profile && strcmp(profile, "640x480") == 0;
+	s_displayWidth = crt ? 640 : 800;
+	s_displayHeight = crt ? 480 : 600;
+#ifdef TFE_GPU_3D
+	// Collection shares the in-game mode with Config. 640x480 can also be HDMI.
+	if (const char* selection = SDL_getenv("TFE_COLLECTION_MODE"))
+	{
+		auto& mode = TFE_Settings::getGraphicsSettings()->hdmiMode;
+		if (selection[0] >= '0' && selection[0] < '0' + PinedraVideo::modeCount && !selection[1])
+			mode = selection[0] - '0';
+		const auto& size = PinedraVideo::modes[PinedraVideo::checkedMode(mode)];
+		s_displayWidth = size.width;
+		s_displayHeight = size.height;
+	}
+#endif
+	s_refreshRate = 60;
+#endif
 	s_monitorWidth  = mode.w;
 	s_monitorHeight = mode.h;
 
@@ -541,6 +592,26 @@ int main(int argc, char* argv[])
 	// Override settings with command line options.
 	parseCommandLine(argc, argv);
 
+#ifdef TFE_PINEDRA
+	firstRun = false;
+	s_startupGame = Game_Dark_Forces;
+	auto* video = TFE_Settings::getGraphicsSettings();
+	video->rendererIndex = 0;
+	video->widescreen = false; // The classic framebuffer remains 4:3.
+#ifndef TFE_GPU_3D
+	video->bloomEnabled = false;
+#endif
+	video->asyncFramebuffer = video->gpuColorConvert = false;
+	// The swap interval follows the display, including high-refresh HDMI.
+	// Avoid a second fixed-rate limiter when the driver already waits.
+	video->frameRateLimit = 0;
+	auto& source = TFE_Settings::getGameSettings()->header[Game_Dark_Forces];
+	const char* data = SDL_getenv("TFE_GAME_DATA");
+	if (data && *data)
+		snprintf(source.sourcePath, sizeof(source.sourcePath), "%s/", data);
+	else
+		snprintf(source.sourcePath, sizeof(source.sourcePath), "%sgame-data/", TFE_Paths::getPath(PATH_PROGRAM));
+#endif
 	// Setup game paths.
 	// Get the current game.
 	const TFE_Game* game = TFE_Settings::getGame();
@@ -557,6 +628,7 @@ int main(int argc, char* argv[])
 	TFE_System::logWrite(LOG_MSG, "Paths", "User Documents: \"%s\"", TFE_Paths::getPath(PATH_USER_DOCUMENTS));
 	TFE_System::logWrite(LOG_MSG, "Paths", "Source Data: \"%s\"",    TFE_Paths::getPath(PATH_SOURCE_DATA));
 
+#ifndef TFE_PINEDRA
 	// Create a screenshot directory
 	char screenshotDir[TFE_MAX_PATH];
 	TFE_Paths::appendPath(TFE_PathType::PATH_USER_DOCUMENTS, "Screenshots/", screenshotDir);
@@ -564,7 +636,7 @@ int main(int argc, char* argv[])
 	{
 		FileUtil::makeDirectory(screenshotDir);
 	}
-
+#endif
 	// Create a mods temporary directory.
 	char tempPath[TFE_MAX_PATH];
 	sprintf(tempPath, "%sTemp/", TFE_Paths::getPath(PATH_PROGRAM_DATA));
@@ -572,8 +644,9 @@ int main(int argc, char* argv[])
 	{
 		FileUtil::makeDirectory(tempPath);
 	}
+#ifndef TFE_PINEDRA
 	generateScreenshotTime();
-
+#endif
 	// Create Replay Directory
 	initReplays();
 
@@ -630,12 +703,14 @@ int main(int argc, char* argv[])
 	// Uncomment to test memory region allocator.
 	// TFE_Memory::region_test();
 
+#ifndef TFE_PINEDRA
 	// Color correction.
 	const ColorCorrection colorCorrection = { graphics->brightness, graphics->contrast, graphics->saturation, graphics->gamma };
 	TFE_RenderBackend::setColorCorrection(graphics->colorCorrection, &colorCorrection);
 
 	// Optional Reticle.
 	reticle_init();
+#endif
 	// Scripting system.
 	TFE_ForceScript::init();
 		
@@ -659,6 +734,9 @@ int main(int argc, char* argv[])
 	// Start reading the mods immediately?
 	TFE_FrontEndUI::modLoader_read();
 
+#ifdef TFE_PINEDRA
+	const bool smoke = SDL_getenv("TFE_SMOKE_TEST") != nullptr;
+#endif
 	// Game loop
 	u32 frame = 0u;
 	bool showPerf = false;
@@ -667,6 +745,9 @@ int main(int argc, char* argv[])
 	TFE_System::logWrite(LOG_MSG, "Progam Flow", "The Force Engine Game Loop Started");
 	while (s_loop && !TFE_System::quitMessagePosted())
 	{
+#ifdef TFE_PINEDRA
+		if (smoke && frame >= 4) { break; }
+#endif
 		minimized = TFE_RenderBackend::isWindowMinimized();
 
 		TFE_FRAME_BEGIN();
@@ -688,6 +769,20 @@ int main(int argc, char* argv[])
 		}
 
 		// System events
+#ifdef TFE_PINEDRA
+		if (s_curState == APP_STATE_GAME && s_curGame) TFE_Jedi::task_waitForTick();
+		using PinedraPad::Pointer;
+#ifdef TFE_GPU_3D
+		DisplayInfo currentDisplay;
+		TFE_RenderBackend::getDisplayInfo(&currentDisplay);
+		s_displayWidth = currentDisplay.width;
+		s_displayHeight = currentDisplay.height;
+#endif
+		auto& cursor = PinedraPad::pointer();
+		const bool frontend = TFE_FrontEndUI::isConfigMenuOpen() || s_curState == APP_STATE_MENU;
+		const bool native = s_curState == APP_STATE_GAME && s_curGame && TFE_DarkForces::hasMenuCursor();
+		cursor.begin(frontend ? Pointer::Frontend : native ? Pointer::Native : Pointer::Off, s_displayWidth, s_displayHeight);
+#endif
 		SDL_Event event;
 		while (SDL_PollEvent(&event)) { handleEvent(event); }
 
@@ -698,6 +793,33 @@ int main(int argc, char* argv[])
 			inputMapping_endFrame();
 			continue;
 		}
+
+#ifdef TFE_PINEDRA
+		// SDL_GetMouseState has now run. Route the virtual mouse only to
+		// the visible UI, never to the weapon or player movement bindings.
+		auto& io = ImGui::GetIO();
+		static bool imguiClick = false;
+		if (cursor.target != Pointer::Off)
+			cursor.update(getAxis(AXIS_RIGHT_X), getAxis(AXIS_RIGHT_Y), (float)TFE_System::getDeltaTimeRaw(), s_displayWidth, s_displayHeight);
+		if (cursor.target == Pointer::Native && cursor.active)
+		{
+			cursor.nativeInput = true;
+			setMousePos((int)cursor.x, (int)cursor.y);
+		}
+		io.MouseDrawCursor = frontend && cursor.active;
+		if (io.MouseDrawCursor) io.AddMousePosEvent(cursor.x, cursor.y);
+		if (frontend && cursor.pressed && !imguiClick)
+		{
+			io.AddMouseButtonEvent(0, true);
+			imguiClick = true;
+		}
+		if (imguiClick && (!frontend || !cursor.down))
+		{
+			io.AddMouseButtonEvent(0, false);
+			imguiClick = false;
+		}
+		if (frontend) cursor.pressed = false;
+#endif
 
 		// Can we save?
 		TFE_FrontEndUI::setCanSave(s_curGame ? s_curGame->canSave() : false);
@@ -805,6 +927,13 @@ int main(int argc, char* argv[])
 			}
 
 			bool toggleSystemMenu = systemMenuKeyCombo();
+#ifdef TFE_PINEDRA
+			if (TFE_FrontEndUI::isConfigMenuOpen() && TFE_Input::buttonPressed(CONTROLLER_BUTTON_B) &&
+				!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive())
+			{
+				toggleSystemMenu = true;
+			}
+#endif
 			if (TFE_FrontEndUI::isConfigMenuOpen() && (toggleSystemMenu || TFE_Input::keyPressed(KEY_ESCAPE)))
 			{
 				// "Eat" the escape key so it doesn't also open the Escape menu.
@@ -840,6 +969,7 @@ int main(int argc, char* argv[])
 			}
 		}
 
+#ifndef TFE_PINEDRA
 		// Take screenshot handler
 		if (inputMapping_getActionState(IADF_SCREENSHOT) == STATE_PRESSED)
 		{
@@ -880,7 +1010,7 @@ int main(int argc, char* argv[])
 				_recording = false;
 			}
 		}
-
+#endif
 		const bool isConsoleOpen = TFE_FrontEndUI::isConsoleOpen();
 		bool endInputFrame = true;
 		if (s_curState == APP_STATE_EDITOR)
@@ -992,7 +1122,9 @@ int main(int argc, char* argv[])
 	}
 	s_soundPaused = false;
 	game_destroy();
+#ifndef TFE_PINEDRA
 	reticle_destroy();
+#endif
 	inputMapping_shutdown();
 
 	// Cleanup
@@ -1003,7 +1135,9 @@ int main(int argc, char* argv[])
 	TFE_Palette::freeAll();
 	TFE_RenderBackend::updateSettings();
 	TFE_Settings::shutdown();
+#ifndef TFE_PINEDRA
 	TFE_Jedi::texturepacker_freeGlobal();
+#endif
 	TFE_RenderBackend::destroy();
 	TFE_SaveSystem::destroy();
 	TFE_ForceScript::destroy();

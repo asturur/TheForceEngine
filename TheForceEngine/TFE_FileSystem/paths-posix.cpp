@@ -413,6 +413,8 @@ namespace TFE_Paths
 			std::vector<string> fileList;
 			char dir[TFE_MAX_PATH];
 			sprintf(dir, "%s%s%s", s_searchPaths[p].c_str(), subdirectory, "/");
+			// Optional mod subdirectories need not exist in a retail installation.
+			if (!FileUtil::directoryExists(dir)) { continue; }
 			FileUtil::readDirectory(dir, ext, fileList);
 
 			// Add each file in the fileList to the result

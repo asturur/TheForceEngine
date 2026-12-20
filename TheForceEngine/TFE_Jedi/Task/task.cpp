@@ -1,4 +1,7 @@
 #include <cstring>
+#ifdef TFE_PINEDRA
+#include <time.h>
+#endif
 
 #include "task.h"
 #include <TFE_Memory/chunkedArray.h>
@@ -527,6 +530,22 @@ namespace TFE_Jedi
 		s_prevTime = TFE_System::getTime();
 		s_minIntervalInSec = minIntervalInSec;
 	}
+
+#ifdef TFE_PINEDRA
+	// Without vsync a second GPU submission can start before task_run
+	// can produce another frame. Yield only the rest of the current tick.
+	void task_waitForTick()
+	{
+		if (!s_taskCount || !s_enableTimeLimiter || s_minIntervalInSec <= 0.0 || TFE_Input::isReplaySystemLive()) return;
+		const f64 now = TFE_System::convertFromTicksToSeconds(TFE_System::getCurrentTimeInTicks());
+		const f64 remaining = s_minIntervalInSec - (now - s_prevTime);
+		if (remaining > 0.0 && remaining <= s_minIntervalInSec)
+		{
+			const timespec delay = { 0, long(remaining * 1.0e9) + 1 };
+			nanosleep(&delay, nullptr);
+		}
+	}
+#endif
 
 	JBool task_canRun()
 	{

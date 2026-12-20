@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#endif
 #include <cstring>
 
 #include "missionBriefing.h"
@@ -329,18 +332,31 @@ namespace TFE_DarkForces
 			s_buttonHover = JFALSE;
 		}
 
+#ifdef TFE_PINEDRA
+		if (PinedraPad::accept()) TFE_Input::setKeyPress(KEY_RETURN);
+		if (PinedraPad::cancel()) TFE_Input::setKeyPress(KEY_ESCAPE);
+		s_skill = (s_skill + 3 + PinedraPad::horizontal()) % 3;
+#endif
 		// Keyboard shortcuts.
 
 		// These need to be timer limited so that the scrolling works correctly.
 		if (ltime_isFrameReady())
 		{
 			s_keyPressed = -1;
-			if (TFE_Input::keyDown(KEY_UP))
+			if (TFE_Input::keyDown(KEY_UP)
+#ifdef TFE_PINEDRA
+				|| PinedraPad::held(CONTROLLER_BUTTON_DPAD_UP)
+#endif
+			)
 			{
 				s_keyPressed = BRIEF_BTN_UP;
 				missionBriefing_scroll(-BRIEF_LINE_SCROLL);
 			}
-			else if (TFE_Input::keyDown(KEY_DOWN))
+			else if (TFE_Input::keyDown(KEY_DOWN)
+#ifdef TFE_PINEDRA
+				|| PinedraPad::held(CONTROLLER_BUTTON_DPAD_DOWN)
+#endif
+			)
 			{
 				s_keyPressed = BRIEF_BTN_DOWN;
 				missionBriefing_scroll(BRIEF_LINE_SCROLL);

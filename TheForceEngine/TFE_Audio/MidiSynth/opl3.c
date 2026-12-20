@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "opl3.h"
+#include "../audioRate.h"
 
 #if OPL_ENABLE_STEREOEXT && !defined OPL_SIN
 #ifndef _USE_MATH_DEFINES
@@ -217,6 +218,17 @@ static int16_t OPL3_EnvelopeCalcExp(uint32_t level)
     return (exprom[level & 0xff] << 1) >> (level >> 8);
 }
 
+/* Pinedra builds the waveform table with envelope zero. Preserve the
+   signed logarithmic value so the live envelope can be added later. */
+static int16_t OPL3_WaveOutput(uint32_t level)
+{
+#ifdef TFE_PINEDRA
+    return (int16_t)level;
+#else
+    return OPL3_EnvelopeCalcExp(level);
+#endif
+}
+
 static int16_t OPL3_EnvelopeCalcSin0(uint16_t phase, uint16_t envelope)
 {
     uint16_t out = 0;
@@ -234,7 +246,7 @@ static int16_t OPL3_EnvelopeCalcSin0(uint16_t phase, uint16_t envelope)
     {
         out = logsinrom[phase & 0xff];
     }
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3)) ^ neg;
+    return OPL3_WaveOutput(out + (envelope << 3)) ^ neg;
 }
 
 static int16_t OPL3_EnvelopeCalcSin1(uint16_t phase, uint16_t envelope)
@@ -253,7 +265,7 @@ static int16_t OPL3_EnvelopeCalcSin1(uint16_t phase, uint16_t envelope)
     {
         out = logsinrom[phase & 0xff];
     }
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3));
+    return OPL3_WaveOutput(out + (envelope << 3));
 }
 
 static int16_t OPL3_EnvelopeCalcSin2(uint16_t phase, uint16_t envelope)
@@ -268,7 +280,7 @@ static int16_t OPL3_EnvelopeCalcSin2(uint16_t phase, uint16_t envelope)
     {
         out = logsinrom[phase & 0xff];
     }
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3));
+    return OPL3_WaveOutput(out + (envelope << 3));
 }
 
 static int16_t OPL3_EnvelopeCalcSin3(uint16_t phase, uint16_t envelope)
@@ -283,7 +295,7 @@ static int16_t OPL3_EnvelopeCalcSin3(uint16_t phase, uint16_t envelope)
     {
         out = logsinrom[phase & 0xff];
     }
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3));
+    return OPL3_WaveOutput(out + (envelope << 3));
 }
 
 static int16_t OPL3_EnvelopeCalcSin4(uint16_t phase, uint16_t envelope)
@@ -307,7 +319,7 @@ static int16_t OPL3_EnvelopeCalcSin4(uint16_t phase, uint16_t envelope)
     {
         out = logsinrom[(phase << 1) & 0xff];
     }
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3)) ^ neg;
+    return OPL3_WaveOutput(out + (envelope << 3)) ^ neg;
 }
 
 static int16_t OPL3_EnvelopeCalcSin5(uint16_t phase, uint16_t envelope)
@@ -326,7 +338,7 @@ static int16_t OPL3_EnvelopeCalcSin5(uint16_t phase, uint16_t envelope)
     {
         out = logsinrom[(phase << 1) & 0xff];
     }
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3));
+    return OPL3_WaveOutput(out + (envelope << 3));
 }
 
 static int16_t OPL3_EnvelopeCalcSin6(uint16_t phase, uint16_t envelope)
@@ -337,7 +349,7 @@ static int16_t OPL3_EnvelopeCalcSin6(uint16_t phase, uint16_t envelope)
     {
         neg = 0xffff;
     }
-    return OPL3_EnvelopeCalcExp(envelope << 3) ^ neg;
+    return OPL3_WaveOutput(envelope << 3) ^ neg;
 }
 
 static int16_t OPL3_EnvelopeCalcSin7(uint16_t phase, uint16_t envelope)
@@ -351,7 +363,7 @@ static int16_t OPL3_EnvelopeCalcSin7(uint16_t phase, uint16_t envelope)
         phase = (phase & 0x1ff) ^ 0x1ff;
     }
     out = phase << 3;
-    return OPL3_EnvelopeCalcExp(out + (envelope << 3)) ^ neg;
+    return OPL3_WaveOutput(out + (envelope << 3)) ^ neg;
 }
 
 static const envelope_sinfunc envelope_sin[8] = {
@@ -384,24 +396,75 @@ static void OPL3_EnvelopeUpdateKSL(opl3_slot *slot)
     slot->eg_ksl = (uint8_t)ksl;
 }
 
+static uint8_t OPL3_EnvelopeShift(uint8_t rate_hi, uint8_t rate_lo, uint8_t nonzero,
+                                  uint8_t add, uint8_t state, uint8_t timer)
+{
+    uint8_t eg_shift, shift;
+    eg_shift = rate_hi + add;
+    shift = 0;
+    if (nonzero)
+    {
+        if (rate_hi < 12)
+        {
+            if (state)
+            {
+                switch (eg_shift)
+                {
+                case 12:
+                    shift = 1;
+                    break;
+                case 13:
+                    shift = (rate_lo >> 1) & 0x01;
+                    break;
+                case 14:
+                    shift = rate_lo & 0x01;
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+        else
+        {
+            shift = (rate_hi & 0x03) + eg_incstep[rate_lo][timer & 0x03];
+            if (shift & 0x04)
+            {
+                shift = 0x03;
+            }
+            if (!shift)
+            {
+                shift = state;
+            }
+        }
+    }
+    return shift;
+}
+
 static void OPL3_EnvelopeCalc(opl3_slot *slot)
 {
-    uint8_t nonzero;
-    uint8_t rate;
-    uint8_t rate_hi;
-    uint8_t rate_lo;
-    uint8_t reg_rate = 0;
-    uint8_t ks;
-    uint8_t eg_shift, shift;
+    uint8_t rate, rate_hi, shift;
     uint16_t eg_rout;
     int16_t eg_inc;
     uint8_t eg_off;
-    uint8_t reset = 0;
+    uint8_t reset = slot->key && slot->eg_gen == envelope_gen_num_release;
+    slot->pg_reset = reset;
+#ifdef TFE_PINEDRA
+    opl3_chip *chip = slot->chip;
+    slot->eg_out = slot->eg_rout + slot->attenuation + *slot->trem;
+    if (!slot->key && slot->eg_gen == envelope_gen_num_release && slot->eg_rout == 0x1ff)
+    {
+        return;
+    }
+    rate = slot->rates[reset ? envelope_gen_num_attack : slot->eg_gen];
+    rate_hi = rate >> 2;
+    shift = chip->current_shifts[rate];
+#else
+    uint8_t reg_rate = 0;
+    uint8_t ks;
     slot->eg_out = slot->eg_rout + (slot->reg_tl << 2)
                  + (slot->eg_ksl >> kslshift[slot->reg_ksl]) + *slot->trem;
-    if (slot->key && slot->eg_gen == envelope_gen_num_release)
+    if (reset)
     {
-        reset = 1;
         reg_rate = slot->reg_ar;
     }
     else
@@ -425,53 +488,16 @@ static void OPL3_EnvelopeCalc(opl3_slot *slot)
             break;
         }
     }
-    slot->pg_reset = reset;
     ks = slot->channel->ksv >> ((slot->reg_ksr ^ 1) << 1);
-    nonzero = (reg_rate != 0);
     rate = ks + (reg_rate << 2);
     rate_hi = rate >> 2;
-    rate_lo = rate & 0x03;
     if (rate_hi & 0x10)
     {
         rate_hi = 0x0f;
     }
-    eg_shift = rate_hi + slot->chip->eg_add;
-    shift = 0;
-    if (nonzero)
-    {
-        if (rate_hi < 12)
-        {
-            if (slot->chip->eg_state)
-            {
-                switch (eg_shift)
-                {
-                case 12:
-                    shift = 1;
-                    break;
-                case 13:
-                    shift = (rate_lo >> 1) & 0x01;
-                    break;
-                case 14:
-                    shift = rate_lo & 0x01;
-                    break;
-                default:
-                    break;
-                }
-            }
-        }
-        else
-        {
-            shift = (rate_hi & 0x03) + eg_incstep[rate_lo][slot->chip->timer & 0x03];
-            if (shift & 0x04)
-            {
-                shift = 0x03;
-            }
-            if (!shift)
-            {
-                shift = slot->chip->eg_state;
-            }
-        }
-    }
+    shift = OPL3_EnvelopeShift(rate_hi, rate & 3, reg_rate != 0, slot->chip->eg_add,
+                               slot->chip->eg_state, slot->chip->timer);
+#endif
     eg_rout = slot->eg_rout;
     eg_inc = 0;
     eg_off = 0;
@@ -545,16 +571,10 @@ static void OPL3_EnvelopeKeyOff(opl3_slot *slot, uint8_t type)
     Phase Generator
 */
 
-static void OPL3_PhaseGenerate(opl3_slot *slot)
+static uint32_t OPL3_PhaseStep(opl3_slot *slot)
 {
-    opl3_chip *chip;
     uint16_t f_num;
     uint32_t basefreq;
-    uint8_t rm_xor, n_bit;
-    uint32_t noise;
-    uint16_t phase;
-
-    chip = slot->chip;
     f_num = slot->channel->f_num;
     if (slot->reg_vib)
     {
@@ -581,15 +601,57 @@ static void OPL3_PhaseGenerate(opl3_slot *slot)
         f_num += range;
     }
     basefreq = (f_num << slot->channel->block) >> 1;
+    return (basefreq * mt[slot->reg_mult]) >> 1;
+}
+
+#ifdef TFE_PINEDRA
+/* Register writes and the vibrato clock are the only inputs that change
+   these values. Refresh all operators together, including paired channels. */
+static void OPL3_RefreshSlots(opl3_chip *chip)
+{
+    for (unsigned i = 0; i < 36; ++i)
+    {
+        opl3_slot *slot = &chip->slot[i];
+        uint8_t ks = slot->channel->ksv >> ((slot->reg_ksr ^ 1) << 1);
+        uint8_t rates[] = { slot->reg_ar, slot->reg_dr, slot->reg_type ? 0 : slot->reg_rr, slot->reg_rr };
+        for (unsigned j = 0; j < 4; ++j)
+        {
+            /* A zero register rate always holds. Above 15, keep the low two bits. */
+            uint8_t rate = rates[j] ? ks + (rates[j] << 2) : 0;
+            slot->rates[j] = rate < 64 ? rate : (60 | (rate & 3));
+        }
+        slot->attenuation = (slot->reg_tl << 2) + (slot->eg_ksl >> kslshift[slot->reg_ksl]);
+        slot->phase_step = OPL3_PhaseStep(slot);
+    }
+    chip->refresh_slots = 0;
+}
+#endif
+
+static void OPL3_PhaseGenerate(opl3_slot *slot)
+{
+    opl3_chip *chip = slot->chip;
+    uint8_t rm_xor, n_bit;
+    uint32_t noise;
+    uint16_t phase;
     phase = (uint16_t)(slot->pg_phase >> 9);
     if (slot->pg_reset)
     {
         slot->pg_phase = 0;
     }
-    slot->pg_phase += (basefreq * mt[slot->reg_mult]) >> 1;
+#ifdef TFE_PINEDRA
+    slot->pg_phase += slot->phase_step;
+#else
+    slot->pg_phase += OPL3_PhaseStep(slot);
+#endif
+    slot->pg_phase_out = phase;
+#ifdef TFE_PINEDRA
+    if (!(chip->rhy & 0x20))
+    {
+        return;
+    }
+#endif
     /* Rhythm mode */
     noise = chip->noise;
-    slot->pg_phase_out = phase;
     if (slot->slot_num == 13) /* hh */
     {
         chip->rm_hh_bit2 = (phase >> 2) & 1;
@@ -689,7 +751,14 @@ static void OPL3_SlotWriteE0(opl3_slot *slot, uint8_t data)
 
 static void OPL3_SlotGenerate(opl3_slot *slot)
 {
+#ifdef TFE_PINEDRA
+    unsigned phase = (slot->pg_phase_out + *slot->mod) & 0x3ff;
+    int16_t wave = slot->chip->wave[slot->reg_wf][phase];
+    int16_t sign = wave >> 15;
+    slot->out = OPL3_EnvelopeCalcExp((wave ^ sign) + (slot->eg_out << 3)) ^ sign;
+#else
     slot->out = envelope_sin[slot->reg_wf](slot->pg_phase_out + *slot->mod, slot->eg_out);
+#endif
 }
 
 static void OPL3_SlotCalcFB(opl3_slot *slot)
@@ -1113,11 +1182,29 @@ inline void OPL3_Generate4Ch(opl3_chip *chip, int16_t *buf4)
     opl3_channel *channel;
     opl3_writebuf *writebuf;
     int16_t **out;
-    int32_t mix[2];
+    int32_t mix[4] = {0};
     uint8_t ii;
     int16_t accm;
     uint8_t shift = 0;
 
+#ifdef TFE_PINEDRA
+    if (chip->refresh_slots)
+    {
+        OPL3_RefreshSlots(chip);
+    }
+    chip->current_shifts = chip->shifts[chip->eg_state][chip->eg_add][chip->timer & 3];
+    if (!(chip->rhy & 0x20))
+    {
+        /* Only rhythm voices consume noise. Advance the 23-bit shift
+           register 9 ticks at once (tap 14), four times for 36 slots. */
+        uint32_t noise = chip->noise;
+        for (ii = 0; ii < 4; ++ii)
+        {
+            noise = (noise >> 9) | (((noise ^ (noise >> 14)) & 0x1ff) << 14);
+        }
+        chip->noise = noise;
+    }
+#endif
     buf4[1] = OPL3_ClipSample(chip->mixbuff[1]);
     buf4[3] = OPL3_ClipSample(chip->mixbuff[3]);
 
@@ -1130,7 +1217,6 @@ inline void OPL3_Generate4Ch(opl3_chip *chip, int16_t *buf4)
         OPL3_ProcessSlot(&chip->slot[ii]);
     }
 
-    mix[0] = mix[1] = 0;
     for (ii = 0; ii < 18; ii++)
     {
         channel = &chip->channel[ii];
@@ -1142,6 +1228,11 @@ inline void OPL3_Generate4Ch(opl3_chip *chip, int16_t *buf4)
         mix[0] += (int16_t)(accm & channel->cha);
  #endif
         mix[1] += (int16_t)(accm & channel->chc);
+#if defined(TFE_PINEDRA) && OPL_ENABLE_STEREOEXT && !OPL_QUIRK_CHANNELSAMPLEDELAY
+        /* No slots change between mixes. Keep the original one-tick right delay. */
+        mix[2] += (int16_t)((accm * channel->rightpan) >> 16);
+        mix[3] += (int16_t)(accm & channel->chd);
+#endif
     }
     chip->mixbuff[0] = mix[0];
     chip->mixbuff[2] = mix[1];
@@ -1163,6 +1254,10 @@ inline void OPL3_Generate4Ch(opl3_chip *chip, int16_t *buf4)
     }
 #endif
 
+#if defined(TFE_PINEDRA) && OPL_ENABLE_STEREOEXT && !OPL_QUIRK_CHANNELSAMPLEDELAY
+    chip->mixbuff[1] = mix[2];
+    chip->mixbuff[3] = mix[3];
+#else
     mix[0] = mix[1] = 0;
     for (ii = 0; ii < 18; ii++)
     {
@@ -1178,6 +1273,7 @@ inline void OPL3_Generate4Ch(opl3_chip *chip, int16_t *buf4)
     }
     chip->mixbuff[1] = mix[0];
     chip->mixbuff[3] = mix[1];
+#endif
 
 #if OPL_QUIRK_CHANNELSAMPLEDELAY
     for (ii = 33; ii < 36; ii++)
@@ -1202,6 +1298,9 @@ inline void OPL3_Generate4Ch(opl3_chip *chip, int16_t *buf4)
     if ((chip->timer & 0x3ff) == 0x3ff)
     {
         chip->vibpos = (chip->vibpos + 1) & 7;
+#ifdef TFE_PINEDRA
+        chip->refresh_slots = 1;
+#endif
     }
 
     chip->timer++;
@@ -1260,34 +1359,40 @@ void OPL3_Generate(opl3_chip *chip, int16_t *buf)
     buf[1] = samples[1];
 }
 
+static inline void OPL3_Resample(opl3_chip *chip, int16_t *buf, unsigned channels, int32_t ratio)
+{
+    while (chip->samplecnt >= ratio)
+    {
+        memcpy(chip->oldsamples, chip->samples, sizeof(chip->samples));
+        OPL3_Generate4Ch(chip, chip->samples);
+        chip->samplecnt -= ratio;
+    }
+    for (unsigned i = 0; i < channels; ++i)
+    {
+        buf[i] = (int16_t)((chip->oldsamples[i] * (ratio - chip->samplecnt)
+                          + chip->samples[i] * chip->samplecnt) / ratio);
+    }
+    chip->samplecnt += 1 << RSM_FRAC;
+}
+
 void OPL3_Generate4ChResampled(opl3_chip *chip, int16_t *buf4)
 {
-    while (chip->samplecnt >= chip->rateratio)
-    {
-        chip->oldsamples[0] = chip->samples[0];
-        chip->oldsamples[1] = chip->samples[1];
-        chip->oldsamples[2] = chip->samples[2];
-        chip->oldsamples[3] = chip->samples[3];
-        OPL3_Generate4Ch(chip, chip->samples);
-        chip->samplecnt -= chip->rateratio;
-    }
-    buf4[0] = (int16_t)((chip->oldsamples[0] * (chip->rateratio - chip->samplecnt)
-                        + chip->samples[0] * chip->samplecnt) / chip->rateratio);
-    buf4[1] = (int16_t)((chip->oldsamples[1] * (chip->rateratio - chip->samplecnt)
-                        + chip->samples[1] * chip->samplecnt) / chip->rateratio);
-    buf4[2] = (int16_t)((chip->oldsamples[2] * (chip->rateratio - chip->samplecnt)
-                        + chip->samples[2] * chip->samplecnt) / chip->rateratio);
-    buf4[3] = (int16_t)((chip->oldsamples[3] * (chip->rateratio - chip->samplecnt)
-                        + chip->samples[3] * chip->samplecnt) / chip->rateratio);
-    chip->samplecnt += 1 << RSM_FRAC;
+    OPL3_Resample(chip, buf4, 4, chip->rateratio);
 }
 
 void OPL3_GenerateResampled(opl3_chip *chip, int16_t *buf)
 {
-    int16_t samples[4];
-    OPL3_Generate4ChResampled(chip, samples);
-    buf[0] = samples[0];
-    buf[1] = samples[1];
+#ifdef TFE_PINEDRA
+    /* TFE requests stereo at the device rate. A constant divisor avoids software
+       division on Cortex-A9 while retaining the exact integer interpolation. */
+    const int32_t ratio = (TFE_AUDIO_RATE << RSM_FRAC) / 49716;
+    if (chip->rateratio == ratio)
+    {
+        OPL3_Resample(chip, buf, 2, ratio);
+        return;
+    }
+#endif
+    OPL3_Resample(chip, buf, 2, chip->rateratio);
 }
 
 void OPL3_Reset(opl3_chip *chip, uint32_t samplerate)
@@ -1299,6 +1404,32 @@ void OPL3_Reset(opl3_chip *chip, uint32_t samplerate)
     uint8_t local_ch_slot;
 
     memset(chip, 0, sizeof(opl3_chip));
+#ifdef TFE_PINEDRA
+    chip->refresh_slots = 1;
+    for (unsigned wf = 0; wf < 8; ++wf)
+    {
+        for (unsigned phase = 0; phase < 1024; ++phase)
+        {
+            chip->wave[wf][phase] = envelope_sin[wf](phase, 0);
+        }
+    }
+    /* All operators share the same envelope clock. Precompute every clock
+       state and effective rate once, outside the per-sample loop. */
+    for (unsigned state = 0; state < 2; ++state)
+    {
+        for (unsigned add = 0; add < 14; ++add)
+        {
+            for (unsigned timer = 0; timer < 4; ++timer)
+            {
+                for (unsigned rate = 0; rate < 64; ++rate)
+                {
+                    chip->shifts[state][add][timer][rate] =
+                        OPL3_EnvelopeShift(rate >> 2, rate & 3, rate != 0, add, state, timer);
+                }
+            }
+        }
+    }
+#endif
     for (slotnum = 0; slotnum < 36; slotnum++)
     {
         slot = &chip->slot[slotnum];
@@ -1363,6 +1494,9 @@ void OPL3_WriteReg(opl3_chip *chip, uint16_t reg, uint8_t v)
 {
     uint8_t high = (reg >> 8) & 0x01;
     uint8_t regm = reg & 0xff;
+#ifdef TFE_PINEDRA
+    chip->refresh_slots = 1;
+#endif
     switch (regm & 0xf0)
     {
     case 0x00:

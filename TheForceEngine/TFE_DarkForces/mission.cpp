@@ -1,4 +1,7 @@
 #include "mission.h"
+#ifdef TFE_PINEDRA_GPU
+#include "PinedraGpu.h"
+#endif
 #include "agent.h"
 #include "animLogic.h"
 #include "automap.h"
@@ -256,7 +259,9 @@ namespace TFE_DarkForces
 		}
 		TFE_RenderBackend::setPalette(levelPalette);
 		TFE_Jedi::renderer_setSourcePalette(levelPalette);
+#ifndef TFE_PINEDRA
 		texturepacker_setConversionPalette(1, 6, s_levelPalette);
+#endif
 
 		// TFE
 		if (TFE_Settings::getGraphicsSettings()->colorMode == COLORMODE_TRUE_COLOR)
@@ -575,7 +580,41 @@ namespace TFE_DarkForces
 				TFE_MidiPlayer::pause();
 			}
 
-			// Grab the current framebuffer in case in changed.
+#ifdef TFE_PINEDRA
+			// Resize before taking the framebuffer pointer. Menus hold a snapshot
+			// at the old resolution until gameplay resumes.
+			if (s_missionMode == MISSION_MODE_MAIN && !escapeMenu_isOpen() && !pda_isOpen() && !cutscene_isPlaying())
+			{
+				auto* graphics = TFE_Settings::getGraphicsSettings();
+				if (TFE_Input::keyPressed(KEY_F10) && !TFE_Input::keyModDown(KEYMOD_ALT) && !TFE_FrontEndUI::isConsoleOpen())
+				{
+#ifdef TFE_PINEDRA_GPU
+					if (graphics->classicFloat() && !graphics->pinedraGpu)
+					{
+						graphics->pinedraGpu = true;
+						hud_sendTextMessage(graphics->gpuName(), 1);
+					}
+					else
+#endif
+					{
+						graphics->setClassicFloat(!graphics->classicFloat());
+					}
+				}
+				if (graphics->classicFloat() != renderer_usesFloat())
+				{
+					render_setResolution();
+					automap_resetScale();
+#ifdef TFE_PINEDRA_GPU
+					if (graphics->pinedraGpu) { hud_sendTextMessage(graphics->gpuName(), 1); }
+					else
+#endif
+					{
+						hud_sendTextMessage(graphics->classicFloat() ? "Classic Float 640x400" : "Classic Fixed 320x200", 1);
+					}
+				}
+			}
+#endif
+			// Grab the current framebuffer in case it changed.
 			s_framebuffer = vfb_getCpuBuffer();
 			TFE_Jedi::beginRender();
 
@@ -653,6 +692,9 @@ namespace TFE_DarkForces
 			else
 			{
 				// TFE: Gpu Renderer.
+#ifdef TFE_PINEDRA_GPU
+				PinedraGpu::setFlash(0, 0, 0);
+#endif
 				Vec3f lumMaskGpu = { 0 };
 				Vec3f palFxGpu = { 0 };
 				TFE_Jedi::renderer_setPalFx(&lumMaskGpu, &palFxGpu);
@@ -896,7 +938,17 @@ namespace TFE_DarkForces
 		s_lumMaskChanged = JFALSE;
 		if (s_screenFxEnabled)
 		{
-			if (s_healthFxLevel || s_shieldFxLevel || s_flashFxLevel)
+			bool paletteFlash = s_healthFxLevel || s_shieldFxLevel || s_flashFxLevel;
+#ifdef TFE_PINEDRA_GPU
+			// A brightness fade must still darken the flash itself, so keep
+			// the original palette operation when both effects coincide.
+			if ((!s_screenBrightnessEnabled || s_screenBrightness >= ONE_16) &&
+				PinedraGpu::setFlash(s_healthFxLevel, s_shieldFxLevel, s_flashFxLevel))
+			{
+				paletteFlash = false;
+			}
+#endif
+			if (paletteFlash)
 			{
 				if (!copiedPalette)
 				{
@@ -1464,6 +1516,7 @@ namespace TFE_DarkForces
 				weapon_holster();
 			}
 
+#ifndef TFE_PINEDRA
 			if (inputMapping_getActionState(IADF_HD_ASSET_TOGGLE) == STATE_PRESSED)
 			{
 				const char* msg = TFE_System::getMessage(TFE_MSG_HD);
@@ -1477,7 +1530,7 @@ namespace TFE_DarkForces
 				TFE_FrontEndUI::setMenuReturnState(APP_STATE_GAME);
 				TFE_FrontEndUI::toggleEnhancements();
 			}
-
+#endif
 			if (inputMapping_getActionState(IADF_AUTOMOUNT_TOGGLE) == STATE_PRESSED)
 			{
 				s_config.wpnAutoMount = ~s_config.wpnAutoMount;

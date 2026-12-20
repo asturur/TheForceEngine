@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA_GPU
+#include "PinedraGpu.h"
+#endif
 #include "hud.h"
 #include "time.h"
 #include "automap.h"
@@ -269,8 +272,12 @@ namespace TFE_DarkForces
 
 	bool hud_reloadTextures()
 	{
+#ifdef TFE_PINEDRA
+		constexpr bool enableHdHud = false;
+#else
 		const bool enableHdHud = TFE_Settings::getEnhancementsSettings()->enableHdHud && TFE_Settings::getGraphicsSettings()->colorMode == COLORMODE_TRUE_COLOR &&
 			TFE_Settings::getGraphicsSettings()->rendererIndex == RENDERER_HARDWARE;
+#endif
 
 		for (s32 i = 0; i < HudScale_Count; i++)
 		{
@@ -327,18 +334,23 @@ namespace TFE_DarkForces
 		s_hudMessage[0] = 0;
 		s_hudFont = nullptr;
 
+#ifdef TFE_PINEDRA
+		constexpr bool enableHdHud = false;
+#else
 		const bool enableHdHud = TFE_Settings::getEnhancementsSettings()->enableHdHud && TFE_Settings::getGraphicsSettings()->colorMode == COLORMODE_TRUE_COLOR &&
 			TFE_Settings::getGraphicsSettings()->rendererIndex == RENDERER_HARDWARE;
+#endif
 
 		if (TFE_Paths::getFilePath(c_fontName[HudFont_Main], &filePath))
 		{
 			s_fontList[HudFont_Main] = font_load(&filePath);
 		}
+#ifndef TFE_PINEDRA
 		if (TFE_Paths::getFilePath(c_fontName[HudFont_Main_Hd], &filePath))
 		{
 			s_fontList[HudFont_Main_Hd] = font_load(&filePath);
 		}
-
+#endif
 		if (enableHdHud && s_fontList[HudFont_Main_Hd])
 		{
 			s_hudScaleFactors[HudScale_HudFnt] = 2;
@@ -364,8 +376,12 @@ namespace TFE_DarkForces
 				
 	void hud_loadGraphics()
 	{
+#ifdef TFE_PINEDRA
+		constexpr bool enableHdHud = false;
+#else
 		const bool enableHdHud = TFE_Settings::getEnhancementsSettings()->enableHdHud && TFE_Settings::getGraphicsSettings()->colorMode == COLORMODE_TRUE_COLOR && 
 			TFE_Settings::getGraphicsSettings()->rendererIndex == RENDERER_HARDWARE;
+#endif
 		for (s32 i = HudFont_Ammo; i < HudScale_Count; i++)
 		{
 			// TODO: Hardcoded.
@@ -376,6 +392,9 @@ namespace TFE_DarkForces
 		// It is ok if they don't exist.
 		for (s32 i = 0; i < HudTex_Count; i++)
 		{
+#ifdef TFE_PINEDRA
+			if (i >= HudTex_StatusL_Hd) { break; }
+#endif
 			s_texIndex[i] = hud_loadTexture(c_texIndexedName[i], i >= HudTex_StatusL_Hd);
 			if (s_texIndex[i])
 			{
@@ -393,6 +412,9 @@ namespace TFE_DarkForces
 
 		for (s32 i = HudFont_Ammo; i < HudFont_Count; i++)
 		{
+#ifdef TFE_PINEDRA
+			if (i >= HudFont_Ammo_Hd) { break; }
+#endif
 			s_fontList[i] = hud_loadFont(c_fontName[i]);
 		}
 		s_hudMainAmmoFont  = enableHdHud && s_fontList[HudFont_Ammo_Hd]   ? s_fontList[HudFont_Ammo_Hd]   : s_fontList[HudFont_Ammo];
@@ -405,7 +427,9 @@ namespace TFE_DarkForces
 		if (s_hudHealthFont    == s_fontList[HudFont_Health]) { s_hudScaleFactors[HudScale_HelNumFnt] = 1; }
 
 		// Set the index range in the texture packer, so HUD status textures are properly setup for true-color indexing.
+#ifndef TFE_PINEDRA
 		texturepacker_setIndexStart(HUD_COLORS_START);
+#endif
 
 		// Gracefully handle 'StatusLf' or 'StatusRt' not loading correctly.
 		// The original code just crashes (probably) in this case.
@@ -443,9 +467,11 @@ namespace TFE_DarkForces
 		#endif
 
 		// TFE:
+#ifndef TFE_PINEDRA
 		// Load the caps
 		s_hudCapLeft  = hud_loadTexture("HudStatusLeftAddon.bm");
 		s_hudCapRight = hud_loadTexture("HudStatusRightAddon.bm");
+#endif
 	}
 		
 	void hud_updateBasePalette(u8* srcBuffer, s32 offset, s32 count)
@@ -908,8 +934,12 @@ namespace TFE_DarkForces
 		if (!s_hudStatusL || !s_hudStatusR) { return; }
 
 		// Fix-up textures/fonts on change.
+#ifdef TFE_PINEDRA
+		constexpr bool enableHdHud = false;
+#else
 		const bool enableHdHud = TFE_Settings::getEnhancementsSettings()->enableHdHud && TFE_Settings::getGraphicsSettings()->colorMode == COLORMODE_TRUE_COLOR &&
 			TFE_Settings::getGraphicsSettings()->rendererIndex == RENDERER_HARDWARE;
+#endif
 		if ((s_hudStatusL == s_texIndex[HudTex_StatusL_Hd] && TFE_Settings::getGraphicsSettings()->rendererIndex != RENDERER_HARDWARE) ||
 			(enableHdHud && s_hudStatusL == s_texIndex[HudTex_StatusL] && s_texIndex[HudTex_StatusL_Hd]))
 		{
@@ -1327,7 +1357,12 @@ namespace TFE_DarkForces
 				{
 					s32 charIndex = c - font->minChar;
 					TextureData* glyph = &font->glyphs[charIndex];
-					blitTextureToScreenScaledText(glyph, rect, floor16(xf), floor16(yf), xScale, yScale, framebuffer);
+#ifdef TFE_PINEDRA_GPU
+					if (!PinedraGpu::glyph(glyph, rect, floor16(xf), floor16(yf), xScale, yScale, framebuffer))
+#endif
+					{
+						blitTextureToScreenScaledText(glyph, rect, floor16(xf), floor16(yf), xScale, yScale, framebuffer);
+					}
 					xf += mul16(intToFixed16(font->horzSpacing + glyph->width), xScale);
 				}
 				msg++;
@@ -1439,6 +1474,9 @@ namespace TFE_DarkForces
 			(elem->flags & OBF_TRANS) ? JTRUE : JFALSE,
 			JFALSE
 		};
+#ifdef TFE_PINEDRA_GPU
+		if (PinedraGpu::hud(&image, (DrawRect*)rect, x0, y0, xScale, yScale, framebuffer)) { return; }
+#endif
 		blitTextureToScreenScaled(&image, (DrawRect*)rect, x0, y0, xScale, yScale, framebuffer);
 	}
 

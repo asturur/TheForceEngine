@@ -1,3 +1,6 @@
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#endif
 #include "cutscene_player.h"
 #include "cutscene_film.h"
 #include "lcanvas.h"
@@ -210,6 +213,9 @@ namespace TFE_DarkForces
 
 		// TFE: Added since inputs can be skipped at low framerates.
 		// Ignore Enter key if player is pressing Alt-Enter (to switch between windowed and fullscreen)
+#ifdef TFE_PINEDRA
+		if (PinedraPad::start() || PinedraPad::accept() || PinedraPad::cancel()) TFE_Input::setKeyPress(KEY_ESCAPE);
+#endif
 		if (TFE_Input::keyPressed(KEY_ESCAPE) || (TFE_Input::keyPressed(KEY_RETURN) && !TFE_Input::keyDown(KEY_LALT) 
 			&& !TFE_Input::keyDown(KEY_RALT)))
 		{

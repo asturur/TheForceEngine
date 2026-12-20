@@ -1,3 +1,6 @@
+#ifdef TFE_GPU_PROBE
+#include "PinedraGpu.h"
+#endif
 #include <climits>
 
 #include <TFE_Settings/settings.h>

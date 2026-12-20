@@ -13,6 +13,7 @@
 #include <TFE_RenderBackend/indexBuffer.h>
 #include <TFE_RenderBackend/Win32OpenGL/gl.h>
 #include <TFE_Audio/audioSystem.h>
+#include <TFE_Audio/audioRate.h>
 
 #include <theora/theoradec.h>
 #include <vorbis/codec.h>
@@ -583,7 +584,7 @@ namespace TFE_OgvPlayer
 	// Resample pending vorbis PCM into the ring buffer. Returns false if full.
 	static bool drainPendingPcm()
 	{
-		const f64 resampleStep = (f64)s_vorbisInfo.rate / 44100.0;
+		const f64 resampleStep = (f64)s_vorbisInfo.rate / (f64)TFE_AUDIO_RATE;
 		f32** pcm;
 		s32 samples;
 		while ((samples = vorbis_synthesis_pcmout(&s_vorbisDsp, &pcm)) > 0)

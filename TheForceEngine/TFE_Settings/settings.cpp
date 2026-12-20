@@ -322,7 +322,9 @@ namespace TFE_Settings
 		{
 			writeWindowSettings(settings);
 			writeGraphicsSettings(settings);
+#ifndef TFE_PINEDRA
 			writeEnhancementsSettings(settings);
+#endif
 			writeHudSettings(settings);
 			writeSoundSettings(settings);
 			writeSystemSettings(settings);
@@ -429,6 +431,7 @@ namespace TFE_Settings
 	void writeGraphicsSettings(FileStream& settings)
 	{
 		writeHeader(settings, c_sectionNames[SECTION_GRAPHICS]);
+#ifndef TFE_PINEDRA
 		writeKeyValue_Int(settings, "gameWidth", s_graphicsSettings.gameResolution.x);
 		writeKeyValue_Int(settings, "gameHeight", s_graphicsSettings.gameResolution.z);
 		writeKeyValue_Int(settings, "fov", s_graphicsSettings.fov);
@@ -457,6 +460,30 @@ namespace TFE_Settings
 		writeKeyValue_Float(settings, "saturation", s_graphicsSettings.saturation);
 		writeKeyValue_Float(settings, "gamma", s_graphicsSettings.gamma);
 
+		writeKeyValue_Int(settings, "renderer", s_graphicsSettings.rendererIndex);
+		writeKeyValue_Int(settings, "colorMode", s_graphicsSettings.colorMode);
+		writeKeyValue_Int(settings, "skyMode", s_graphicsSettings.skyMode);
+		writeKeyValue_Bool(settings, "forceGouraud", s_graphicsSettings.forceGouraudShading);
+#else
+		writeKeyValue_Bool(settings, "vsync", s_graphicsSettings.vsync);
+		writeKeyValue_Bool(settings, "classicFloat", s_graphicsSettings.classicFloat());
+#ifdef TFE_PINEDRA_GPU
+		writeKeyValue_Bool(settings, "pinedraGpu", s_graphicsSettings.pinedraGpu);
+#ifdef TFE_GPU_3D
+		writeKeyValue_Int(settings, "hdmiMode", s_graphicsSettings.hdmiMode);
+		writeKeyValue_Int(settings, "hudPixelScale", s_graphicsSettings.hudPixelScale);
+		writeKeyValue_Bool(settings, "msaa", s_graphicsSettings.msaa);
+		writeKeyValue_Bool(settings, "useBilinear", s_graphicsSettings.useBilinear);
+		writeKeyValue_Bool(settings, "useMipmapping", s_graphicsSettings.useMipmapping);
+#endif
+#endif
+		writeKeyValue_Bool(settings, "show_fps", s_graphicsSettings.showFps);
+		writeKeyValue_Bool(settings, "extendAjoinLimits", s_graphicsSettings.extendAjoinLimits);
+		writeKeyValue_Bool(settings, "3doNormalFix", s_graphicsSettings.fix3doNormalOverflow);
+		writeKeyValue_Bool(settings, "ignore3doLimits", s_graphicsSettings.ignore3doLimits);
+		writeKeyValue_Bool(settings, "useSmoothDeltaTime", s_graphicsSettings.useSmoothDeltaTime);
+#endif
+#if !defined(TFE_PINEDRA) || defined(TFE_GPU_3D)
 		writeKeyValue_Bool(settings, "reticleEnable", s_graphicsSettings.reticleEnable);
 		writeKeyValue_Int(settings, "reticleIndex", s_graphicsSettings.reticleIndex);
 		writeKeyValue_Float(settings, "reticleRed", s_graphicsSettings.reticleRed);
@@ -468,11 +495,7 @@ namespace TFE_Settings
 		writeKeyValue_Bool(settings, "bloomEnabled", s_graphicsSettings.bloomEnabled);
 		writeKeyValue_Float(settings, "bloomStrength", s_graphicsSettings.bloomStrength);
 		writeKeyValue_Float(settings, "bloomSpread", s_graphicsSettings.bloomSpread);
-
-		writeKeyValue_Int(settings, "renderer", s_graphicsSettings.rendererIndex);
-		writeKeyValue_Int(settings, "colorMode", s_graphicsSettings.colorMode);
-		writeKeyValue_Int(settings, "skyMode", s_graphicsSettings.skyMode);
-		writeKeyValue_Bool(settings, "forceGouraud", s_graphicsSettings.forceGouraudShading);
+#endif
 	}
 
 	void writeEnhancementsSettings(FileStream& settings)
@@ -515,8 +538,10 @@ namespace TFE_Settings
 		writeHeader(settings, c_sectionNames[SECTION_SYSTEM]);
 		writeKeyValue_Bool(settings, "gameExitsToMenu", s_systemSettings.gameQuitExitsToMenu);
 		writeKeyValue_Bool(settings, "returnToModLoader", s_systemSettings.returnToModLoader);
+#ifndef TFE_PINEDRA
 		writeKeyValue_Float(settings, "gifRecordingFramerate", s_systemSettings.gifRecordingFramerate);
 		writeKeyValue_Bool(settings, "showGifPathConfirmation", s_systemSettings.showGifPathConfirmation);
+#endif
 	}
 
 	void writeA11ySettings(FileStream& settings)
@@ -660,6 +685,10 @@ namespace TFE_Settings
 
 		size_t bufferPos = 0;
 		SectionID curSection = SECTION_INVALID;
+#ifdef TFE_PINEDRA_GPU
+		// Older profiles only have classicFloat. Respect their selection.
+		bool gpuRequested = false;
+#endif
 
 		while (bufferPos < len)
 		{
@@ -686,10 +715,19 @@ namespace TFE_Settings
 					parseWindowSettings(tokens[0].c_str(), tokens[1].c_str());
 					break;
 				case SECTION_GRAPHICS:
+#ifdef TFE_PINEDRA_GPU
+					if (strcasecmp(tokens[0].c_str(), "pinedraGpu") == 0)
+					{
+						gpuRequested = parseBool(tokens[1].c_str());
+						break;
+					}
+#endif
 					parseGraphicsSettings(tokens[0].c_str(), tokens[1].c_str());
 					break;
 				case SECTION_ENHANCEMENTS:
+#ifndef TFE_PINEDRA
 					parseEnhancementsSettings(tokens[0].c_str(), tokens[1].c_str());
+#endif
 					break;
 				case SECTION_HUD:
 					parseHudSettings(tokens[0].c_str(), tokens[1].c_str());
@@ -720,6 +758,9 @@ namespace TFE_Settings
 				};
 			}
 		}
+#ifdef TFE_PINEDRA_GPU
+		if (gpuRequested && s_graphicsSettings.classicFloat()) { s_graphicsSettings.pinedraGpu = true; }
+#endif
 	}
 
 	void parseWindowSettings(const char* key, const char* value)
@@ -756,6 +797,7 @@ namespace TFE_Settings
 
 	void parseGraphicsSettings(const char* key, const char* value)
 	{
+#ifndef TFE_PINEDRA
 		if (strcasecmp("gameWidth", key) == 0)
 		{
 			s_graphicsSettings.gameResolution.x = parseInt(value);
@@ -788,7 +830,15 @@ namespace TFE_Settings
 		{
 			s_graphicsSettings.perspectiveCorrectTexturing = parseBool(value);
 		}
-		else if (strcasecmp("extendAjoinLimits", key) == 0)
+		else
+#else
+		if (strcasecmp("classicFloat", key) == 0)
+		{
+			s_graphicsSettings.setClassicFloat(parseBool(value));
+		}
+		else
+#endif
+		if (strcasecmp("extendAjoinLimits", key) == 0)
 		{
 			s_graphicsSettings.extendAjoinLimits = parseBool(value);
 		}
@@ -808,10 +858,13 @@ namespace TFE_Settings
 		{
 			s_graphicsSettings.ignore3doLimits = parseBool(value);
 		}
+#ifndef TFE_PINEDRA
 		else if (strcasecmp("ditheredBilinear", key) == 0)
 		{
 			s_graphicsSettings.ditheredBilinear = parseBool(value);
 		}
+#endif
+#if !defined(TFE_PINEDRA) || defined(TFE_GPU_3D)
 		else if (strcasecmp("useBilinear", key) == 0)
 		{
 			s_graphicsSettings.useBilinear = parseBool(value);
@@ -820,10 +873,12 @@ namespace TFE_Settings
 		{
 			s_graphicsSettings.useMipmapping = parseBool(value);
 		}
+#endif
 		else if (strcasecmp("useSmoothDeltaTime", key) == 0)
 		{
 			s_graphicsSettings.useSmoothDeltaTime = parseBool(value);
 		}
+#ifndef TFE_PINEDRA
 		else if (strcasecmp("suppressGPUWarnings", key) == 0)
 		{
 			s_graphicsSettings.suppressGPUWarnings = parseBool(value);
@@ -856,6 +911,22 @@ namespace TFE_Settings
 		{
 			s_graphicsSettings.gamma = parseFloat(value);
 		}
+#endif
+#ifdef TFE_GPU_3D
+		else if (strcasecmp("hdmiMode", key) == 0)
+		{
+			s_graphicsSettings.hdmiMode = parseInt(value);
+		}
+		else if (strcasecmp("hudPixelScale", key) == 0)
+		{
+			s_graphicsSettings.hudPixelScale = parseInt(value);
+		}
+		else if (strcasecmp("msaa", key) == 0)
+		{
+			s_graphicsSettings.msaa = parseBool(value);
+		}
+#endif
+#if !defined(TFE_PINEDRA) || defined(TFE_GPU_3D)
 		else if (strcasecmp("reticleEnable", key) == 0)
 		{
 			s_graphicsSettings.reticleEnable = parseBool(value);
@@ -896,6 +967,8 @@ namespace TFE_Settings
 		{
 			s_graphicsSettings.bloomSpread = parseFloat(value);
 		}
+#endif
+#ifndef TFE_PINEDRA
 		else if (strcasecmp("renderer", key) == 0)
 		{
 			s_graphicsSettings.rendererIndex = parseInt(value);
@@ -912,6 +985,7 @@ namespace TFE_Settings
 		{
 			s_graphicsSettings.forceGouraudShading = parseBool(value);
 		}	
+#endif
 	}
 
 	void parseEnhancementsSettings(const char* key, const char* value)
@@ -1030,6 +1104,7 @@ namespace TFE_Settings
 		{
 			s_systemSettings.returnToModLoader = parseBool(value);
 		}
+#ifndef TFE_PINEDRA
 		else if (strcasecmp("gifRecordingFramerate", key) == 0)
 		{
 			s_systemSettings.gifRecordingFramerate = parseFloat(value);
@@ -1038,6 +1113,7 @@ namespace TFE_Settings
 		{
 			s_systemSettings.showGifPathConfirmation = parseBool(value);
 		}
+#endif
 	}
 	
 	void parseA11ySettings(const char* key, const char* value)

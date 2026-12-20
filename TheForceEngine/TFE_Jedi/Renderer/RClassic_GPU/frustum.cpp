@@ -148,12 +148,19 @@ namespace TFE_Jedi
 
 	bool frustum_clipQuadToPlanes(s32 count, const Vec4f* plane, Vec3f corner0, Vec3f corner1, Polygon* output)
 	{
+#ifdef TFE_GPU_3D
+		// Clipping completes before traversal recurses. Reuse scratch space
+		// instead of clearing several KiB on every portal on Cortex-A9.
+		static Polygon poly[2];
+		static f32 vtxDist[FRUSTUM_PLANE_MAX];
+#else
 		Polygon poly[2];
+		f32 vtxDist[FRUSTUM_PLANE_MAX];
+#endif
 		Polygon* cur = &poly[0];
 		Polygon* next = &poly[1];
 		frustum_createQuad(corner0, corner1, cur);
 
-		f32 vtxDist[FRUSTUM_PLANE_MAX];
 		for (s32 p = 0; p < count; p++, plane++)
 		{
 			s32 positive = 0, negative = 0;
@@ -191,6 +198,9 @@ namespace TFE_Jedi
 				return false;
 			}
 
+#ifdef TFE_GPU_3D
+			if (cur->vertexCount >= FRUSTUM_PLANE_MAX) return false;
+#endif
 			// Process the edges.
 			for (s32 v = 0; v < cur->vertexCount; v++)
 			{

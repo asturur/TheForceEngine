@@ -1,3 +1,10 @@
+#ifdef TFE_GPU_3D
+#include "PinedraVideo.h"
+#endif
+#ifdef TFE_PINEDRA
+#include "PinedraPad.h"
+#include "PinedraPointer.h"
+#endif
 #include <cstring>
 
 #include "escapeMenu.h"
@@ -99,6 +106,11 @@ namespace TFE_DarkForces
 		RenderTargetHandle renderTarget = nullptr;
 		LangHotkeys* langKeys;
 	};
+#ifdef TFE_PINEDRA
+	static s32 s_padChoice = ESC_BTN_CONFIG;
+	static s32 s_padConfirm = CONFIRM_NO;
+	static bool s_padActive = false;
+#endif
 	static EscapeMenuState s_emState = {};
 
 	void escMenu_resetCursor();
@@ -113,12 +125,13 @@ namespace TFE_DarkForces
 
 	void escapeMenu_resetState()
 	{
+#ifndef TFE_PINEDRA
 		// TFE: GPU Support.
 		if (s_emState.renderTarget)
 		{
 			TFE_RenderBackend::freeRenderTarget(s_emState.renderTarget);
 		}
-
+#endif
 		// Free memory
 		freeOffScreenBuffer(s_emState.framebufferCopy);
 
@@ -180,7 +193,9 @@ namespace TFE_DarkForces
 			{
 				s_escMenuPalette[i] = 0xffu << 24 | ((u32)pal[0]) | ((u32)(pal[1]) << 8) | ((u32)pal[2] << 16);
 			}
+#ifndef TFE_PINEDRA
 			texturepacker_setConversionPalette(0, 8, paletteBuffer);
+#endif
 		}
 	}
 
@@ -241,9 +256,16 @@ namespace TFE_DarkForces
 	{
 		// TFE
 		reticle_enable(false);
+#ifndef TFE_PINEDRA
 		TFE_RenderBackend::bloomPostEnable(false);
+#endif
 
 		pauseLevelSound();
+#ifdef TFE_PINEDRA
+		s_padChoice = ESC_BTN_CONFIG;
+		s_padConfirm = CONFIRM_NO;
+		s_padActive = PinedraPad::start();
+#endif
 		s_emState.escMenuOpen = JTRUE;
 
 		escapeMenu_copyBackground(framebuffer, palette);
@@ -266,7 +288,9 @@ namespace TFE_DarkForces
 
 		// TFE
 		reticle_enable(true);
+#ifndef TFE_PINEDRA
 		TFE_RenderBackend::bloomPostEnable(true);
+#endif
 	}
 
 	JBool escapeMenu_isOpen()
@@ -541,9 +565,24 @@ namespace TFE_DarkForces
 
 			// TFE
 			reticle_enable(true);
+#ifndef TFE_PINEDRA
 			TFE_RenderBackend::bloomPostEnable(true);
+#endif
 		}
 
+#ifdef TFE_PINEDRA
+		// Draw focus through the original pressed artwork without simulating
+		// a mouse release (which would activate the button on the next frame).
+		if (s_padActive && action == ESC_CONTINUE)
+		{
+			s_emState.buttonPressed = s_emState.confirmState == CONFIRM_STATE_NONE ? s_padChoice : s_padConfirm;
+			s_emState.buttonHover = true;
+			escapeMenu_draw(JFALSE, JTRUE);
+			s_emState.buttonPressed = -1;
+			s_emState.buttonHover = false;
+			return action;
+		}
+#endif
 		escapeMenu_draw(JTRUE, JTRUE);
 		return action;
 	}
@@ -645,6 +684,32 @@ namespace TFE_DarkForces
 			s_emState.escMenuOpen = JFALSE;
 		}
 
+#ifdef TFE_PINEDRA
+		if (action != ESC_CONTINUE) return action;
+		const bool confirm = s_emState.confirmState != CONFIRM_STATE_NONE;
+		int direction = PinedraPad::vertical();
+		if (!direction) direction = PinedraPad::horizontal();
+		if (!direction) direction = int(TFE_Input::buttonPressed(CONTROLLER_BUTTON_Y)) - int(TFE_Input::buttonPressed(CONTROLLER_BUTTON_X));
+		if (PinedraPad::pointer().moved || TFE_Input::mousePressed(MBUTTON_LEFT)) s_padActive = false;
+		if (PinedraPad::cancel())
+		{
+			s_padConfirm = CONFIRM_NO;
+			return confirm ? escapeMenu_handleAction(action, CONFIRM_NO) : ESC_RETURN;
+		}
+		if (direction)
+		{
+			s_padActive = true;
+			if (confirm) s_padConfirm = s_padConfirm == CONFIRM_NO ? CONFIRM_YES : CONFIRM_NO;
+			else s_padChoice = (s_padChoice + ESC_BTN_COUNT + direction) % ESC_BTN_COUNT;
+		}
+		if (PinedraPad::accept())
+		{
+			s_padActive = true;
+			const s32 choice = confirm ? s_padConfirm : s_padChoice;
+			s_padConfirm = CONFIRM_NO;
+			return escapeMenu_handleAction(action, choice);
+		}
+#endif
 		s32 x = s_emState.cursorPos.x;
 		s32 z = s_emState.cursorPos.z;
 
@@ -768,8 +833,18 @@ namespace TFE_DarkForces
 
 		s32 mx, my;
 		TFE_Input::getMousePos(&mx, &my);
+#ifdef TFE_GPU_3D
+		// Native menus use a centered 4:3 canvas, even in a wide window.
+		mx -= PinedraVideo::margin(displayInfo.width, displayInfo.height);
+		displayInfo.width = PinedraVideo::canvasWidth(displayInfo.height);
+#endif
 		s_emState.cursorPosAccum = { mx, my };
 
+#ifdef TFE_PINEDRA
+		// The output stretches the 320:200 or 640:400 image to 4:3.
+		s_emState.cursorPos.x = clamp(mx * (s32)width / (s32)displayInfo.width, 0, (s32)width - 3);
+		s_emState.cursorPos.z = clamp(my * (s32)height / (s32)displayInfo.height, 0, (s32)height - 3);
+#else
 		if (displayInfo.width >= displayInfo.height)
 		{
 			s_emState.cursorPos.x = clamp(s_emState.cursorPosAccum.x * (s32)height / (s32)displayInfo.height, 0, (s32)width - 3);
@@ -780,5 +855,6 @@ namespace TFE_DarkForces
 			s_emState.cursorPos.x = clamp(s_emState.cursorPosAccum.x * (s32)width / (s32)displayInfo.width, 0, (s32)width - 3);
 			s_emState.cursorPos.z = clamp(s_emState.cursorPosAccum.z * (s32)width / (s32)displayInfo.width, 0, (s32)height - 3);
 		}
+#endif
 	}
 }

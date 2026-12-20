@@ -59,7 +59,32 @@ struct TFE_Settings_Window
 
 struct TFE_Settings_Graphics
 {
+#ifdef TFE_PINEDRA_GPU
+	Vec2i gameResolution = { 640, 400 };
+#else
 	Vec2i gameResolution = { 320, 200 };
+#endif
+#ifdef TFE_PINEDRA
+	bool classicFloat() const { return gameResolution.x == 640; }
+#ifdef TFE_PINEDRA_GPU
+	bool pinedraGpu = true;
+#ifdef TFE_GPU_3D
+	s32 hdmiMode = 2; // 800 x 600
+	s32 hudPixelScale = 2;
+	bool msaa = true;
+	static constexpr const char* gpuName() { return "Pinedra 3D"; }
+#else
+	static constexpr const char* gpuName() { return "Pinedra GPU prototype"; }
+#endif
+#endif
+	void setClassicFloat(bool enable)
+	{
+		gameResolution = enable ? Vec2i{640, 400} : Vec2i{320, 200};
+#ifdef TFE_PINEDRA_GPU
+		pinedraGpu = false;
+#endif
+	}
+#endif
 	bool  widescreen = false;
 	bool  asyncFramebuffer = true;
 	bool  gpuColorConvert = true;
@@ -93,7 +118,11 @@ struct TFE_Settings_Graphics
 	f32  anisotropyQuality = 1.0f;	// quality of anisotropic filtering, 0 disables.
 
 	// Reticle
+#ifdef TFE_GPU_3D
+	bool reticleEnable  = true;
+#else
 	bool reticleEnable  = false;
+#endif
 	s32  reticleIndex   = 6;
 	f32  reticleRed     = 0.25f;
 	f32  reticleGreen   = 1.00f;

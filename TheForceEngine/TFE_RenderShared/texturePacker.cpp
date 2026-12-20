@@ -18,6 +18,7 @@
 #include <TFE_RenderBackend/shader.h>
 #include <TFE_RenderBackend/shaderBuffer.h>
 #include <TFE_RenderShared/texturePacker.h>
+#include "packIndexedCell.h"
 
 #include <TFE_Settings/settings.h>
 
@@ -939,21 +940,7 @@ namespace TFE_Jedi
 		else
 		{
 			u8* output = getWritePointer(s_currentPage, node->rect.x, node->rect.y, 0);
-			for (s32 x = 0; x < w; x++)
-			{
-				u8* column = (u8*)image + columnOffset[x];
-				if (compressed)
-				{
-					const u8* colPtr = (u8*)cell + columnOffset[x];
-					sprite_decompressColumn(colPtr, columnWorkBuffer, h);
-					column = columnWorkBuffer;
-				}
-
-				for (s32 y = 0; y < h; y++)
-				{
-					output[y*s_texturePacker->width + x] = column[y];
-				}
-			}
+			packIndexedCell(basePtr, cell, output, s_texturePacker->width);
 		}
 		s_usedTexels += w * h;
 

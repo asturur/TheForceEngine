@@ -81,6 +81,11 @@ struct _opl3_slot
     uint32_t pg_phase;
     uint16_t pg_phase_out;
     uint8_t slot_num;
+#ifdef TFE_PINEDRA
+    uint8_t rates[4];
+    uint16_t attenuation;
+    uint32_t phase_step;
+#endif
 };
 
 struct _opl3_channel
@@ -140,6 +145,12 @@ struct _opl3_chip
     uint8_t rm_hh_bit8;
     uint8_t rm_tc_bit3;
     uint8_t rm_tc_bit5;
+#ifdef TFE_PINEDRA
+    uint8_t refresh_slots;
+    int16_t wave[8][1024];
+    const uint8_t *current_shifts;
+    uint8_t shifts[2][14][4][64];
+#endif
 
 #if OPL_ENABLE_STEREOEXT
     uint8_t stereoext;
