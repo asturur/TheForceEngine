@@ -7,6 +7,11 @@
 #endif
 #include <SDL.h>
 #include <SDL_opengl.h>
+#if __has_include(<pinedra.h>)
+#include <pinedra.h>
+#else
+#include <pinedra_gl.h>
+#endif
 #include <TFE_Jedi/Level/rtexture.h>
 #include <TFE_Settings/settings.h>
 #include <algorithm>
