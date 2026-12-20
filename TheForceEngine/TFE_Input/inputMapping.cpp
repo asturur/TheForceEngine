@@ -607,7 +607,7 @@ namespace TFE_Input
 
 	void inputMapping_removeBinding(u32 index)
 	{
-		for (u32 i = index; i < s_inputConfig.bindCount; i++)
+		for (u32 i = index; i + 1 < s_inputConfig.bindCount; i++)
 		{
 			s_inputConfig.binds[i] = s_inputConfig.binds[i + 1];
 		}

@@ -263,9 +263,11 @@ namespace TFE_FrontEndUI
 	};
 
 	static InputConfig* s_inputConfig = nullptr;
+#ifndef TFE_PINEDRA
 	static bool s_controllerWinOpen = true;
 	static bool s_mouseWinOpen = true;
 	static bool s_inputMappingOpen = true;
+#endif
 
 	// Mod Support
 	static char s_selectedModCmd[TFE_MAX_PATH] = "";
@@ -983,6 +985,10 @@ namespace TFE_FrontEndUI
 				tabWidth = s32(414*s_uiScale);
 			}
 
+#ifdef TFE_PINEDRA
+			if (s_configTab == CONFIG_INPUT)
+				tabWidth = std::min(int(w - 160*s_uiScale), 560);
+#endif
 #ifdef TFE_GPU_3D
 			if (s_configTab == CONFIG_GRAPHICS || s_configTab == CONFIG_HUD)
 				tabWidth = std::min(int(w - 160*s_uiScale), 488);
@@ -2546,14 +2552,54 @@ namespace TFE_FrontEndUI
 		}
 	}
 
+#ifdef TFE_PINEDRA
+	// Menu actions can have a keyboard shortcut and two gamepad shortcuts.
+	static constexpr u32 c_bindingSlots = 3;
+	static const char* s_bindingName = "";
+#else
+	static constexpr u32 c_bindingSlots = 2;
+#endif
 	static s32 s_keyIndex = -1;
 	static s32 s_keySlot = -1;
 	static KeyModifier s_keyMod = KEYMOD_NONE;
 
 	void inputMapping(const char* name, InputAction action)
 	{
-		u32 indices[2];
-		u32 count = inputMapping_getBindingsForAction(action, indices, 2);
+		u32 indices[c_bindingSlots];
+		u32 count = inputMapping_getBindingsForAction(action, indices, c_bindingSlots);
+#ifdef TFE_PINEDRA
+		const f32 labelWidth = ImGui::CalcTextSize("Thermal Detonator").x + 16.0f;
+		const f32 gap = ImGui::GetStyle().ItemSpacing.x;
+		const f32 width = floorf((ImGui::GetContentRegionAvail().x - labelWidth - (c_bindingSlots - 1)*gap) / c_bindingSlots);
+		const f32 start = ImGui::GetCursorPosX() + labelWidth;
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(name);
+		for (u32 slot = 0; slot < c_bindingSlots; ++slot)
+		{
+			char label[128] = "-";
+			if (slot < count)
+			{
+				InputBinding* binding = inputMapping_getBindingByIndex(indices[slot]);
+				if (binding->type == ITYPE_CONTROLLER_AXIS && binding->axis == AXIS_LEFT_TRIGGER)
+					strcpy(label, "L2 (LT)");
+				else if (binding->type == ITYPE_CONTROLLER_AXIS && binding->axis == AXIS_RIGHT_TRIGGER)
+					strcpy(label, "R2 (RT)");
+				else
+					getBindingString(binding, label);
+			}
+			const size_t len = strlen(label);
+			snprintf(label + len, sizeof(label) - len, "###bind%d_%u", int(action), slot);
+			ImGui::SameLine(start + slot*(width + gap));
+			if (ImGui::Button(label, ImVec2(width, 0.0f)))
+			{
+				s_keyIndex = s32(action);
+				s_keySlot = s32(slot);
+				s_bindingName = name;
+				s_keyMod = TFE_Input::getKeyModifierDown();
+				ImGui::OpenPopup("##ChangeBinding");
+			}
+		}
+#else
 
 		char inputName1[256] = "##Input1";
 		char inputName2[256] = "##Input2";
@@ -2600,6 +2646,7 @@ namespace TFE_FrontEndUI
 			s_keyMod = TFE_Input::getKeyModifierDown();
 			ImGui::OpenPopup("##ChangeBinding");
 		}
+#endif
 	}
 
 	bool uiControlsEnabled()
@@ -2609,11 +2656,17 @@ namespace TFE_FrontEndUI
 
 	void configInput()
 	{
+		s_inputConfig = inputMapping_get();
+#ifdef TFE_PINEDRA
+		// The default bitmap font stays at 13 px. Let the settings window scroll
+		// the actual widgets instead of positioning scaled, non-scrolling children.
+		const f32 inputScale = 1.0f;
+			if (ImGui::CollapsingHeader("Controller Options"))
+#else
+		const f32 inputScale = s_uiScale;
 		const u32 window_flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar;
 		f32 scroll = ImGui::GetScrollY();
 		f32 yNext = 45.0f;
-
-		s_inputConfig = inputMapping_get();
 
 		ImGui::SetNextWindowPos(ImVec2(165.0f*s_uiScale, yNext - scroll));
 		if (ImGui::Button("Reset To Defaults"))
@@ -2634,6 +2687,7 @@ namespace TFE_FrontEndUI
 			ImGui::PopStyleVar();
 
 			if (s_controllerWinOpen)
+#endif
 			{
 				ImGui::Spacing();
 				bool controllerEnable = (s_inputConfig->controllerFlags & CFLAG_ENABLE) != 0;
@@ -2647,20 +2701,20 @@ namespace TFE_FrontEndUI
 				ImGui::LabelText("##ConfigLabel", "Controller Axis");
 				ImGui::PopFont();
 
-				ImGui::LabelText("##ConfigLabel", "Horizontal Turn"); ImGui::SameLine(175*s_uiScale);
-				ImGui::SetNextItemWidth(196*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Horizontal Turn"); ImGui::SameLine(175*inputScale);
+				ImGui::SetNextItemWidth(196*inputScale);
 				ImGui::Combo("##CtrlLookHorz", (s32*)&s_inputConfig->axis[AA_LOOK_HORZ], c_axisBinding, IM_ARRAYSIZE(c_axisBinding));
 
-				ImGui::LabelText("##ConfigLabel", "Vertical Look"); ImGui::SameLine(175*s_uiScale);
-				ImGui::SetNextItemWidth(196*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Vertical Look"); ImGui::SameLine(175*inputScale);
+				ImGui::SetNextItemWidth(196*inputScale);
 				ImGui::Combo("##CtrlLookVert", (s32*)&s_inputConfig->axis[AA_LOOK_VERT], c_axisBinding, IM_ARRAYSIZE(c_axisBinding));
 
-				ImGui::LabelText("##ConfigLabel", "Move"); ImGui::SameLine(175*s_uiScale);
-				ImGui::SetNextItemWidth(196*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Move"); ImGui::SameLine(175*inputScale);
+				ImGui::SetNextItemWidth(196*inputScale);
 				ImGui::Combo("##CtrlStrafe", (s32*)&s_inputConfig->axis[AA_STRAFE], c_axisBinding, IM_ARRAYSIZE(c_axisBinding));
 
-				ImGui::LabelText("##ConfigLabel", "Strafe"); ImGui::SameLine(175*s_uiScale);
-				ImGui::SetNextItemWidth(196*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Strafe"); ImGui::SameLine(175*inputScale);
+				ImGui::SetNextItemWidth(196*inputScale);
 				ImGui::Combo("##CtrlMove", (s32*)&s_inputConfig->axis[AA_MOVE], c_axisBinding, IM_ARRAYSIZE(c_axisBinding));
 
 				ImGui::Separator();
@@ -2670,27 +2724,27 @@ namespace TFE_FrontEndUI
 				ImGui::PopFont();
 
 				ImGui::LabelText("##ConfigLabel", "Left Stick");
-				ImGui::SetNextItemWidth(196*s_uiScale);
-				ImGui::SliderFloat("##LeftSensitivity", &s_inputConfig->ctrlSensitivity[0], 0.0f, 4.0f); ImGui::SameLine(220*s_uiScale);
-				ImGui::SetNextItemWidth(64*s_uiScale);
+				ImGui::SetNextItemWidth(196*inputScale);
+				ImGui::SliderFloat("##LeftSensitivity", &s_inputConfig->ctrlSensitivity[0], 0.0f, 4.0f); ImGui::SameLine(220*inputScale);
+				ImGui::SetNextItemWidth(64*inputScale);
 				ImGui::InputFloat("##LeftSensitivityInput", &s_inputConfig->ctrlSensitivity[0]);
 
 				ImGui::LabelText("##ConfigLabel", "Right Stick");
-				ImGui::SetNextItemWidth(196*s_uiScale);
-				ImGui::SliderFloat("##RightSensitivity", &s_inputConfig->ctrlSensitivity[1], 0.0f, 4.0f); ImGui::SameLine(220*s_uiScale);
-				ImGui::SetNextItemWidth(64*s_uiScale);
+				ImGui::SetNextItemWidth(196*inputScale);
+				ImGui::SliderFloat("##RightSensitivity", &s_inputConfig->ctrlSensitivity[1], 0.0f, 4.0f); ImGui::SameLine(220*inputScale);
+				ImGui::SetNextItemWidth(64*inputScale);
 				ImGui::InputFloat("##RightSensitivityInput", &s_inputConfig->ctrlSensitivity[1]);
 
 				ImGui::LabelText("##ConfigLabel", "Left Deadzone");
-				ImGui::SetNextItemWidth(196 * s_uiScale);
-				ImGui::SliderFloat("##LeftDeadzone", &s_inputConfig->ctrlDeadzone[0], 0.0f, 0.5f); ImGui::SameLine(220 * s_uiScale);
-				ImGui::SetNextItemWidth(64 * s_uiScale);
+				ImGui::SetNextItemWidth(196 * inputScale);
+				ImGui::SliderFloat("##LeftDeadzone", &s_inputConfig->ctrlDeadzone[0], 0.0f, 0.5f); ImGui::SameLine(220 * inputScale);
+				ImGui::SetNextItemWidth(64 * inputScale);
 				ImGui::InputFloat("##LeftDeadzoneInput", &s_inputConfig->ctrlDeadzone[0]);
 
 				ImGui::LabelText("##ConfigLabel", "Right Deadzone");
-				ImGui::SetNextItemWidth(196 * s_uiScale);
-				ImGui::SliderFloat("##RightDeadzone", &s_inputConfig->ctrlDeadzone[1], 0.0f, 0.5f); ImGui::SameLine(220 * s_uiScale);
-				ImGui::SetNextItemWidth(64 * s_uiScale);
+				ImGui::SetNextItemWidth(196 * inputScale);
+				ImGui::SliderFloat("##RightDeadzone", &s_inputConfig->ctrlDeadzone[1], 0.0f, 0.5f); ImGui::SameLine(220 * inputScale);
+				ImGui::SetNextItemWidth(64 * inputScale);
 				ImGui::InputFloat("##RightDeadzoneInput", &s_inputConfig->ctrlDeadzone[1]);
 
 				ImGui::Separator();
@@ -2701,7 +2755,7 @@ namespace TFE_FrontEndUI
 
 				bool invertLeftHorz = (s_inputConfig->controllerFlags & CFLAG_INVERT_LEFT_HORZ) != 0;
 				bool invertLeftVert = (s_inputConfig->controllerFlags & CFLAG_INVERT_LEFT_VERT) != 0;
-				ImGui::LabelText("##ConfigLabel", "Left Stick Invert: "); ImGui::SameLine(175*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Left Stick Invert: "); ImGui::SameLine(175*inputScale);
 				ImGui::Checkbox("Horizontal##Left", &invertLeftHorz); ImGui::SameLine();
 				ImGui::Checkbox("Vertical##Left", &invertLeftVert);
 				if (invertLeftHorz) { s_inputConfig->controllerFlags |=  CFLAG_INVERT_LEFT_HORZ; }
@@ -2711,7 +2765,7 @@ namespace TFE_FrontEndUI
 				
 				bool invertRightHorz = (s_inputConfig->controllerFlags & CFLAG_INVERT_RIGHT_HORZ) != 0;
 				bool invertRightVert = (s_inputConfig->controllerFlags & CFLAG_INVERT_RIGHT_VERT) != 0;
-				ImGui::LabelText("##ConfigLabel", "Right Stick Invert: "); ImGui::SameLine(175*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Right Stick Invert: "); ImGui::SameLine(175*inputScale);
 				ImGui::Checkbox("Horizontal##Right", &invertRightHorz); ImGui::SameLine();
 				ImGui::Checkbox("Vertical##Right", &invertRightVert);
 				if (invertRightHorz) { s_inputConfig->controllerFlags |=  CFLAG_INVERT_RIGHT_HORZ; }
@@ -2719,12 +2773,11 @@ namespace TFE_FrontEndUI
 				if (invertRightVert) { s_inputConfig->controllerFlags |=  CFLAG_INVERT_RIGHT_VERT; }
 				                else { s_inputConfig->controllerFlags &= ~CFLAG_INVERT_RIGHT_VERT; }
 
-				yNext += 480.0f*s_uiScale;
 			}
-			else
-			{
-				yNext += 29.0f*s_uiScale;
-			}
+#ifdef TFE_PINEDRA
+			if (ImGui::CollapsingHeader("Mouse Options"))
+#else
+			yNext += (s_controllerWinOpen ? 480.0f : 29.0f)*s_uiScale;
 		}
 		else
 		{
@@ -2744,11 +2797,12 @@ namespace TFE_FrontEndUI
 			ImGui::PopStyleVar();
 
 			if (s_mouseWinOpen)
+#endif
 			{
 				ImGui::Spacing();
 
-				ImGui::LabelText("##ConfigLabel", "Mouse Mode"); ImGui::SameLine(100*s_uiScale);
-				ImGui::SetNextItemWidth(160*s_uiScale);
+				ImGui::LabelText("##ConfigLabel", "Mouse Mode"); ImGui::SameLine(100*inputScale);
+				ImGui::SetNextItemWidth(160*inputScale);
 				ImGui::Combo("##MouseMode", (s32*)&s_inputConfig->mouseMode, c_mouseMode, IM_ARRAYSIZE(c_mouseMode));
 
 				ImGui::Separator();
@@ -2758,15 +2812,15 @@ namespace TFE_FrontEndUI
 				ImGui::PopFont();
 
 				ImGui::LabelText("##ConfigLabel", "Horizontal");
-				ImGui::SetNextItemWidth(196*s_uiScale);
-				ImGui::SliderFloat("##HorzSensitivity", &s_inputConfig->mouseSensitivity[0], 0.0f, 4.0f); ImGui::SameLine(220*s_uiScale);
-				ImGui::SetNextItemWidth(64*s_uiScale);
+				ImGui::SetNextItemWidth(196*inputScale);
+				ImGui::SliderFloat("##HorzSensitivity", &s_inputConfig->mouseSensitivity[0], 0.0f, 4.0f); ImGui::SameLine(220*inputScale);
+				ImGui::SetNextItemWidth(64*inputScale);
 				ImGui::InputFloat("##HorzSensitivityInput", &s_inputConfig->mouseSensitivity[0]);
 
 				ImGui::LabelText("##ConfigLabel", "Vertical");
-				ImGui::SetNextItemWidth(196*s_uiScale);
-				ImGui::SliderFloat("##VertSensitivity", &s_inputConfig->mouseSensitivity[1], 0.0f, 4.0f); ImGui::SameLine(220*s_uiScale);
-				ImGui::SetNextItemWidth(64*s_uiScale);
+				ImGui::SetNextItemWidth(196*inputScale);
+				ImGui::SliderFloat("##VertSensitivity", &s_inputConfig->mouseSensitivity[1], 0.0f, 4.0f); ImGui::SameLine(220*inputScale);
+				ImGui::SetNextItemWidth(64*inputScale);
 				ImGui::InputFloat("##VertSensitivityInput", &s_inputConfig->mouseSensitivity[1]);
 
 				ImGui::Separator();
@@ -2784,12 +2838,17 @@ namespace TFE_FrontEndUI
 				if (invertVert) { s_inputConfig->mouseFlags |=  MFLAG_INVERT_VERT; }
 				           else { s_inputConfig->mouseFlags &= ~MFLAG_INVERT_VERT; }
 
-				yNext += 250.0f*s_uiScale;
 			}
-			else
+#ifdef TFE_PINEDRA
+			if (ImGui::CollapsingHeader("Input Mapping", ImGuiTreeNodeFlags_DefaultOpen))
 			{
-				yNext += 29.0f*s_uiScale;
-			}
+				ImGui::TextUnformatted("Select a slot, then press a key or button. Repeat to clear.");
+				ImGui::TextUnformatted("For Shift, Ctrl or Alt, hold it before selecting a slot.");
+				ImGui::Separator();
+				inputMapping("Primary Fire", IADF_PRIMARY_FIRE);
+				inputMapping("Secondary Fire", IADF_SECONDARY_FIRE);
+#else
+			yNext += (s_mouseWinOpen ? 250.0f : 29.0f)*s_uiScale;
 		}
 		else
 		{
@@ -2816,6 +2875,7 @@ namespace TFE_FrontEndUI
 				ImGui::LabelText("##ConfigLabel", " Hold key modifier before the click");
 				ImGui::LabelText("##ConfigLabel", " Key modifiers: Shift, Ctrl, Alt");
 				ImGui::LabelText("##ConfigLabel", "Clear: Repeat binding");
+#endif
 
 				ImGui::Separator();
 
@@ -2898,8 +2958,10 @@ namespace TFE_FrontEndUI
 				inputMapping("Crouch",            IADF_CROUCH);
 				inputMapping("Jump",              IADF_JUMP);
 				inputMapping("Use",               IADF_USE);
+#ifndef TFE_PINEDRA
 				inputMapping("Primary Fire",      IADF_PRIMARY_FIRE);
 				inputMapping("Secondary Fire",    IADF_SECONDARY_FIRE);
+#endif
 				inputMapping("Fists",             IADF_WEAPON_1);
 				inputMapping("Bryar Pistol",      IADF_WEAPON_2);
 				inputMapping("E-11 Blaster",      IADF_WEAPON_3);
@@ -2911,11 +2973,23 @@ namespace TFE_FrontEndUI
 				inputMapping("Concussion Rifle",  IADF_WEAPON_9);
 				inputMapping("Assault Cannon",    IADF_WEAPON_10);
 								
-				if (ImGui::BeginPopupModal("##ChangeBinding", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+#ifdef TFE_PINEDRA
+				ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+				constexpr auto popupFlags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar;
+#else
+				constexpr auto popupFlags = ImGuiWindowFlags_AlwaysAutoResize;
+#endif
+				if (ImGui::BeginPopupModal("##ChangeBinding", NULL, popupFlags))
 				{
 					s_bindingPopupOpen = true;
 
+#ifdef TFE_PINEDRA
+					ImGui::Text("%s  /  Slot %d", s_bindingName, s_keySlot + 1);
+					ImGui::Separator();
+					ImGui::TextUnformatted("Press a key, button or trigger, or move the wheel.");
+#else
 					ImGui::Text("Press a key, controller button or mouse button.");
+#endif
 					ImGui::Text("(To clear, repeat the current binding)");
 
 					KeyboardCode key = TFE_Input::getKeyPressed();
@@ -2930,8 +3004,8 @@ namespace TFE_FrontEndUI
 					s32 wdx, wdy;
 					TFE_Input::getMouseWheel(&wdx, &wdy);
 
-					u32 indices[2];
-					s32 count = (s32)inputMapping_getBindingsForAction(InputAction(s_keyIndex), indices, 2);
+					u32 indices[c_bindingSlots];
+					s32 count = (s32)inputMapping_getBindingsForAction(InputAction(s_keyIndex), indices, c_bindingSlots);
 
 					InputBinding* binding;
 					InputBinding newBinding;
@@ -3069,6 +3143,11 @@ namespace TFE_FrontEndUI
 					s_bindingPopupOpen = false;
 				}
 			}
+#ifdef TFE_PINEDRA
+		ImGui::Separator();
+		if (ImGui::Button("Reset To Defaults"))
+			inputMapping_resetToDefaults();
+#else
 		}
 		else
 		{
@@ -3077,6 +3156,7 @@ namespace TFE_FrontEndUI
 		ImGui::EndChild();
 		ImGui::PopStyleVar();
 		ImGui::SetCursorPosY(yNext + (s_inputMappingOpen ? inputMappingHeight : 29.0f*s_uiScale));
+#endif
 	}
 
 	void configGraphics()
