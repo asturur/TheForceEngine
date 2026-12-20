@@ -69,7 +69,8 @@ if(ENABLE_TFE)
 	if(PINEDRA_SDK)
 		target_include_directories(tfe PRIVATE "${PINEDRA_SDK}/include/SDL2" "${PINEDRA_SDK}/include"
 			"${PINEDRA_SDK}/sdl2/include/SDL2" "${PINEDRA_SDK}/sdl2/include")
-		target_compile_definitions(tfe PRIVATE TFE_PINEDRA)
+		# 32-bit stat and readdir can fail on filesystems with large inode numbers.
+		target_compile_definitions(tfe PRIVATE TFE_PINEDRA _FILE_OFFSET_BITS=64)
 		target_compile_options(tfe PRIVATE -fwrapv -fno-strict-aliasing)
 		target_link_libraries(tfe PRIVATE "${PINEDRA_SDK}/lib/libSDL2.so"
 			"${PINEDRA_SDK}/lib/libSDL2_image.so" "${PINEDRA_SDK}/lib/libGL.so" pthread dl m)
