@@ -473,6 +473,7 @@ namespace TFE_Settings
 		writeKeyValue_Int(settings, "hdmiMode", s_graphicsSettings.hdmiMode);
 		writeKeyValue_Int(settings, "hudPixelScale", s_graphicsSettings.hudPixelScale);
 		writeKeyValue_Bool(settings, "msaa", s_graphicsSettings.msaa);
+		writeKeyValue_Bool(settings, "dynamicLighting", s_graphicsSettings.dynamicLighting);
 		writeKeyValue_Bool(settings, "useBilinear", s_graphicsSettings.useBilinear);
 		writeKeyValue_Bool(settings, "useMipmapping", s_graphicsSettings.useMipmapping);
 #endif
@@ -920,6 +921,10 @@ namespace TFE_Settings
 		else if (strcasecmp("hudPixelScale", key) == 0)
 		{
 			s_graphicsSettings.hudPixelScale = parseInt(value);
+		}
+		else if (strcasecmp("dynamicLighting", key) == 0)
+		{
+			s_graphicsSettings.dynamicLighting = parseBool(value);
 		}
 		else if (strcasecmp("msaa", key) == 0)
 		{

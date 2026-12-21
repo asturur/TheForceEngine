@@ -1,6 +1,9 @@
 #include <cstring>
 
 #include "spriteAsset_Jedi.h"
+#ifdef TFE_GPU_3D
+#include <PinedraGpu.h>
+#endif
 #include <TFE_System/system.h>
 #include <TFE_FileSystem/filestream.h>
 #include <TFE_FileSystem/fileutil.h>
@@ -171,6 +174,9 @@ namespace TFE_Sprite_Jedi
 		s_frames[pool][name] = asset;
 		s_frameList[pool].push_back(asset);
 		s_frameNames[pool].push_back(name);
+#ifdef TFE_GPU_3D
+		PinedraGpu::registerLightAsset(asset, name);
+#endif
 
 		// HD Version
 		bool canUseHdAsset = true;
@@ -543,6 +549,9 @@ namespace TFE_Sprite_Jedi
 		s_sprites[pool][name] = asset;
 		s_spriteList[pool].push_back(asset);
 		s_spriteNames[pool].push_back(name);
+#ifdef TFE_GPU_3D
+		PinedraGpu::registerLightAsset(asset, name);
+#endif
 
 		bool canUseHdAsset = true;
 		if (pool == POOL_LEVEL && !TFE_Settings::isHdAssetValid(name, HD_ASSET_TYPE_WAX))
@@ -740,6 +749,9 @@ namespace TFE_Sprite_Jedi
 		JediFrame** frameList = s_frameList[pool].data();
 		for (size_t i = 0; i < frameCount; i++)
 		{
+#ifdef TFE_GPU_3D
+			PinedraGpu::releaseLightAsset(frameList[i]);
+#endif
 			free(frameList[i]);
 		}
 		s_frames[pool].clear();
@@ -750,6 +762,9 @@ namespace TFE_Sprite_Jedi
 		JediWax** waxList = s_spriteList[pool].data();
 		for (size_t i = 0; i < waxCount; i++)
 		{
+#ifdef TFE_GPU_3D
+			PinedraGpu::releaseLightAsset(waxList[i]);
+#endif
 			free(waxList[i]);
 		}
 		s_sprites[pool].clear();

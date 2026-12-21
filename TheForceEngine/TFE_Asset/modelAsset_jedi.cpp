@@ -1,6 +1,9 @@
 #include <cstring>
 
 #include "modelAsset_jedi.h"
+#ifdef TFE_GPU_3D
+#include <PinedraGpu.h>
+#endif
 #include <TFE_System/system.h>
 #include <TFE_Settings/settings.h>
 #include <TFE_Asset/assetSystem.h>
@@ -246,6 +249,9 @@ namespace TFE_Model_Jedi
 		s_models[pool][name] = model;
 		s_modelList[pool].push_back(model);
 		s_modelNames[pool].push_back(name);
+#ifdef TFE_GPU_3D
+		PinedraGpu::registerLightAsset(model, name);
+#endif
 		return model;
 	}
 
@@ -295,6 +301,9 @@ namespace TFE_Model_Jedi
 		JediModel** models = s_modelList[pool].data();
 		for (size_t i = 0; i < count; i++)
 		{
+#ifdef TFE_GPU_3D
+			PinedraGpu::releaseLightAsset(models[i]);
+#endif
 			free(models[i]->drawId);
 		}
 
