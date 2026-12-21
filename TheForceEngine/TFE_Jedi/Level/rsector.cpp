@@ -2,6 +2,9 @@
 #include <cstring>
 
 #include "rsector.h"
+#ifdef TFE_GPU_3D
+#include <PinedraGpu.h>
+#endif
 #include "rwall.h"
 #include "robject.h"
 #include "level.h"
@@ -57,6 +60,9 @@ namespace TFE_Jedi
 
 	void sector_setupWallDrawFlags(RSector* sector)
 	{
+#ifdef TFE_GPU_3D
+		PinedraGpu::invalidateLightGeometry(false); // adjoin change
+#endif
 		RWall* wall = sector->walls;
 		for (s32 w = 0; w < sector->wallCount; w++, wall++)
 		{
@@ -150,6 +156,9 @@ namespace TFE_Jedi
 		// Adjust sector heights.
 		sector->ceilingHeight += ceilOffset;
 		sector->floorHeight += floorOffset;
+#ifdef TFE_GPU_3D
+		if (floorOffset || ceilOffset) PinedraGpu::invalidateLightGeometry(false);
+#endif
 		sector->secHeight += secondHeightOffset;
 
 		// Update wall data.
@@ -213,6 +222,9 @@ namespace TFE_Jedi
 		sector->boundsMax.x = maxX;
 		sector->boundsMin.z = minZ;
 		sector->boundsMax.z = maxZ;
+#ifdef TFE_GPU_3D
+		PinedraGpu::invalidateLightGeometry(true);
+#endif
 	}
 
 	fixed16_16 sector_getMaxObjectHeight(RSector* sector)
@@ -396,6 +408,10 @@ namespace TFE_Jedi
 			{
 				list = (SecObject**)level_alloc(sizeof(SecObject*) * 5);
 				sector->objectList = list;
+#ifdef TFE_GPU_3D
+				// Also runs on save restoration. A previously empty sector can now emit light.
+				PinedraGpu::invalidateLightGeometry(true);
+#endif
 			}
 			else
 			{
