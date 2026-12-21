@@ -76,6 +76,7 @@ struct TFE_Settings_Graphics
 	bool lightActors = false;
 	bool smoothLighting = false;
 	bool lightMaterials = false;
+	bool lightShadows = false;
 	static constexpr const char* gpuName() { return "Pinedra 3D"; }
 #else
 	static constexpr const char* gpuName() { return "Pinedra GPU prototype"; }
