@@ -73,6 +73,7 @@ struct TFE_Settings_Graphics
 	s32 hudPixelScale = 2;
 	bool msaa = true;
 	bool dynamicLighting = false;
+	bool lightActors = false;
 	static constexpr const char* gpuName() { return "Pinedra 3D"; }
 #else
 	static constexpr const char* gpuName() { return "Pinedra GPU prototype"; }

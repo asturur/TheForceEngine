@@ -474,6 +474,7 @@ namespace TFE_Settings
 		writeKeyValue_Int(settings, "hudPixelScale", s_graphicsSettings.hudPixelScale);
 		writeKeyValue_Bool(settings, "msaa", s_graphicsSettings.msaa);
 		writeKeyValue_Bool(settings, "dynamicLighting", s_graphicsSettings.dynamicLighting);
+		writeKeyValue_Bool(settings, "lightActors", s_graphicsSettings.lightActors);
 		writeKeyValue_Bool(settings, "useBilinear", s_graphicsSettings.useBilinear);
 		writeKeyValue_Bool(settings, "useMipmapping", s_graphicsSettings.useMipmapping);
 #endif
@@ -925,6 +926,10 @@ namespace TFE_Settings
 		else if (strcasecmp("dynamicLighting", key) == 0)
 		{
 			s_graphicsSettings.dynamicLighting = parseBool(value);
+		}
+		else if (strcasecmp("lightActors", key) == 0)
+		{
+			s_graphicsSettings.lightActors = parseBool(value);
 		}
 		else if (strcasecmp("msaa", key) == 0)
 		{
