@@ -1,5 +1,5 @@
 #pragma once
-#include "gallery.h"
+#include "game.h"
 #include <map>
 #include <tuple>
 
@@ -18,6 +18,10 @@ class Renderer
     using Material = std::tuple<int, int, int, int, bool>;
     std::map<Material, Batch> world;
     Batch sky;
+    std::vector<Batch> actors, weapons;
+    void geometry(const Level& level);
+    void overlay(const Game& game);
+    static void uploadSprite(const Level& level, const Sprite& art, Batch& batch);
     Material skyMaterial{};
     static void upload(const Level& level, const Material& material, Batch& batch);
     static void draw(const Batch& batch);
@@ -25,6 +29,7 @@ class Renderer
 public:
     explicit Renderer(const Level& level);
     void initialize(const Level& level);
+    void play(Game& game, int width, int height);
     void render(const Camera& eye, int width, int height) const;
 };
 }

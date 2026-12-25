@@ -40,6 +40,11 @@ public:
         pos += n;
         return data.data() + pos - n;
     }
+    void seek(size_t at)
+    {
+        require(at <= data.size(), "Invalid offset in " + path);
+        pos = at;
+    }
     u8 byte() { return *take(1); }
     u32 word()
     {
@@ -151,11 +156,13 @@ Sector sector(Reader& r, const Level& level)
     r.tag(15); s.id = r.word();
     int names = r.tag(16, -1);
     require(names <= 1, "Invalid sector name");
-    if (names) r.text();
+    if (names) s.name = r.text();
     r.tag(17); s.ambient = r.index(32);
     r.tag(18); s.palette = r.index(int(level.palettes.size()));
     r.tag(19); s.colormap = r.index(int(level.colormaps.size()));
-    for (int i = 20; i <= 22; ++i) { r.tag(i); r.real(); }
+    r.tag(20); r.real();
+    r.tag(21); s.gravity = r.real();
+    r.tag(22); r.real();
     r.tag(23, 3); r.take(12);
     r.tag(24); require(r.number() == -1, "Vertical links are not supported");
     r.tag(25); r.text();
@@ -175,11 +182,12 @@ Sector sector(Reader& r, const Level& level)
     const int edges = r.count(38, 256);
     for (int i = 0; i < edges; ++i)
     {
-        r.tag(39, 22); r.word();
+        r.tag(39, 22); const u32 id = r.word();
         Edge edge{r.index(vertices), r.index(vertices)};
         require(edge.i0 != edge.i1, "Degenerate edge");
         s.shape.edge.push_back(edge);
         Wall wall{};
+        wall.id = id;
         wall.mid = surface(false);
         wall.top = surface(false);
         wall.bottom = surface(false);
@@ -236,6 +244,7 @@ Level load(const std::string& directory)
             level.spawn = camera;
             level.spawn.y += 5.5f;
         }
+        else level.objects.push_back({name, id, camera});
     }
     o.end();
     require(players == 1, "Expected one player");
@@ -259,7 +268,10 @@ Level load(const std::string& directory)
         walls += s.walls.size();
         triangles += s.shape.triIdx.size()/3;
         if (s.id == spawnSector)
+        {
+            level.start = int(i);
             inside = TFE_Polygon::pointInsidePolygon(&s.shape, {level.spawn.x, level.spawn.z});
+        }
     }
     require(inside, "Player outside spawn sector");
     std::printf("Gallery: %zu sectors, %zu walls, %zu plane triangles per side, %zu textures, "
@@ -267,5 +279,86 @@ Level load(const std::string& directory)
                 triangles, level.textures.size(), objects, level.spawn.x, level.spawn.y,
                 level.spawn.z, level.spawn.yaw);
     return level;
+}
+}
+
+namespace Gallery
+{
+// Gallery uses single-piece frames. Decode just the requested cell, retaining
+// the authored origin and the palette indices for lighting and transparency.
+Sprite sprite(const std::string& directory, const std::string& file, int frame)
+{
+    Reader r(directory, file);
+    auto signature = [&](const char* sig) {
+        require(!std::memcmp(r.take(4), sig, 4), "Bad NWX section in " + file);
+    };
+    signature("WAXF");
+    require(r.word() == 2 && r.word() == 1, "Unsupported NWX");
+    r.take(8);
+    const u32 cells = r.word(), frames = r.word(), sequences = r.word();
+    require(cells == 32 && cells < frames && frames < sequences, "Bad NWX offsets");
+    if (frame < 0)
+    {
+        r.seek(sequences);
+        signature("CHOT");
+        require(r.word() > 0, "No NWX sequences");
+        r.take(36);
+        const u8* b = r.take(2);
+        frame = b[0] + 256*b[1];
+    }
+    r.seek(frames);
+    signature("FRMT");
+    require(frame >= 0 && frame < 4096 && u32(frame) < r.word(), "Missing NWX frame");
+    r.word();
+    for (int i = 0; i <= frame; ++i)
+    {
+        require(r.number() == i, "Bad NWX frame index");
+        r.take(16);
+        const u32 parts = r.word();
+        require(parts <= 64 && (i < frame || parts == 1), "Unsupported NWX frame");
+        if (i < frame) r.take(16*parts);
+    }
+    const u32 cell = r.word();
+    Sprite result{};
+    result.pivotX = r.number();
+    result.pivotY = r.number();
+    require(!(r.word() & 256), "Mirrored NWX frame");
+    r.seek(cells);
+    signature("CELT");
+    require(cell < r.word() && cell < 4096, "Missing NWX cell");
+    r.word();
+    for (u32 i = 0; i < cell; ++i)
+    {
+        r.word();
+        const u32 bytes = r.word();
+        r.take(12);
+        r.take(bytes);
+    }
+    require(r.word() == cell, "Bad NWX cell index");
+    const u32 bytes = r.word();
+    const int w = result.width = r.number(), h = result.height = r.number();
+    const bool vertical = r.word() & 1;
+    require(w > 0 && h > 0 && w <= 1024 && h <= 1024, "Invalid NWX dimensions");
+    const int lines = vertical ? w : h, span = vertical ? h : w;
+    const u8* data = r.take(bytes);
+    require(bytes >= u32(lines*4), "Truncated NWX directory");
+    result.pixels.resize(w*h);
+    for (int i = 0; i < lines; ++i)
+    {
+        const u8* b = data + 4*i;
+        u32 pos = b[0] | u32(b[1])<<8 | u32(b[2])<<16 | u32(b[3])<<24;
+        require(pos >= u32(lines*4), "Invalid NWX line offset");
+        for (int j = 0; j < span; )
+        {
+            require(pos < bytes, "Truncated NWX line");
+            const int code = data[pos++], count = 1 + code/2;
+            const int n = (code & 1) ? 1 : count;
+            require(count <= span-j && u32(n) <= bytes-pos, "Bad NWX run");
+            for (int k = 0; k < count; ++k, ++j)
+                result.pixels[vertical ? (h-1-j)*w+i : i*w+j] = data[pos + (n == 1 ? 0 : k)];
+            pos += n;
+        }
+    }
+    return result;
 }
 }

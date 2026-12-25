@@ -23,12 +23,14 @@ struct Wall
 {
     int next, mirror;
     Surface mid, top, bottom;
-    u32 flags;
+    u32 flags, id;
 };
 
 struct Sector
 {
     u32 id, flags;
+    std::string name;
+    float gravity;
     int ambient, palette, colormap;
     float floor, ceiling;
     Surface ground, roof;
@@ -41,10 +43,28 @@ struct Camera
     float x, y, z, yaw, pitch;
 };
 
+struct Placement
+{
+    std::string name;
+    u32 sectorId;
+    Camera position;
+};
+
+struct Sprite
+{
+    int width, height, pivotX, pivotY;
+    std::vector<u8> pixels;
+};
+
+// A negative frame selects the initial pose in the first NWX sequence.
+Sprite sprite(const std::string& directory, const std::string& file, int frame = -1);
+
 struct Level
 {
     std::vector<Sector> sectors;
     std::vector<Image> textures, palettes, colormaps;
+    std::vector<Placement> objects;
+    int start = -1;
     Camera spawn;
     float parallaxU, parallaxV;
 };

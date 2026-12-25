@@ -4,7 +4,7 @@ project(OutlawsGallery LANGUAGES CXX)
 # Isolated viewer: no game loop, editor or Dark Forces renderer dependencies.
 set(engine "${CMAKE_CURRENT_LIST_DIR}/../..")
 add_executable(outlaws-gallery
-    main.cpp gallery.cpp renderer.cpp
+    main.cpp gallery.cpp renderer.cpp game.cpp effects.cpp
     "${engine}/TFE_Polygon/polygon.cpp"
     "${engine}/TFE_Polygon/clipper.cpp"
     "${engine}/TFE_System/math.cpp")
