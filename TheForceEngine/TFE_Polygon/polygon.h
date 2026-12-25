@@ -51,6 +51,7 @@ struct BPolygon
 
 namespace TFE_Polygon
 {
+	void computePolygonBounds(Polygon* poly);
 	bool computeTriangulation(Polygon* poly, u32 debug=PDBG_NONE);
 	bool pointInsidePolygon(const Polygon* poly, Vec2f p);
 	// Return edge index or -1 if point not on an edge.
