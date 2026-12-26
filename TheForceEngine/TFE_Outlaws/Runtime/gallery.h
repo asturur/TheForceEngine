@@ -19,6 +19,15 @@ struct Surface
     float u, v, angle;
 };
 
+struct Impact
+{
+    int sector,wall;
+    float along,y;
+    unsigned created;
+};
+const std::vector<const Impact*>& wallMarks(int sector);
+const u8* bulletInk();
+
 struct Wall
 {
     int next, mirror;
@@ -84,6 +93,7 @@ struct Sprite
     std::vector<u8> pixels;
 };
 
+const Sprite* impactSmoke(const Impact& mark);
 // A negative frame selects the initial pose in the first NWX sequence.
 Sprite sprite(const std::string& directory, const std::string& file, int frame = -1);
 

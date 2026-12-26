@@ -407,7 +407,7 @@ void Mission::step(Game& g,bool use)
         }
         auto give=[&](const std::string& item,int count) {
             if (item=="IBPLATE") inventory[Armor]=std::min(150,inventory[Armor]+count);
-            if (item=="IOIL") inventory[Oil]=std::min(150,inventory[Oil]+count);
+            if (item=="IOIL") inventory[Oil]=std::min(g.oilCapacity,inventory[Oil]+count);
             if (item=="ILANTERN") { inventory[Lantern]=1; g.hud.selected=Lantern; }
             const char* weapons[]={"IPISTOL","IRIFLE","ISGUN","IDBSGUN","ISAWGUN","IDYNAM","IKNIFE","IGATGUN"};
             for (int i=0;i<Fists;i++) if (item==weapons[i])

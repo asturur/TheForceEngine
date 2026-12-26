@@ -91,9 +91,13 @@ struct Room
     std::vector<RWall> walls;
     std::vector<vec2_fixed> vertices,view;
     std::vector<SecObject*> objects;
+    std::vector<const Impact*> marks;
 };
 std::vector<Room> rooms;
 Level* activeMap=nullptr;
+const Game* activeGame=nullptr;
+Sprite bullet;
+std::vector<Sprite> smoke;
 RSector control;
 TextureData* missing=nullptr;
 std::vector<RSector> sectors;
@@ -112,7 +116,11 @@ TextureData* texture(const Surface& s) { return s.texture<0 ? nullptr : refs.at(
 
 void updateGeometry(Game& g, bool first)
 {
-    const int lamp=g.lampOn() ? g.sector : -1;
+    // A view light follows the player through openings. Keep the unlit
+    // distance ramp, and extend its reach as the lantern fades in.
+    const int boost=int(10*g.lampBrightness+.5f);
+    if (ramp[127]!=31-boost)
+        for (int i=0;i<128;++i) ramp[i]=std::max(0,i/4-boost);
     for (size_t i=0;i<rooms.size();i++)
     {
         auto& dst=sectors[i];
@@ -149,7 +157,7 @@ void updateGeometry(Game& g, bool first)
             dst.dirtyFlags=SDF_ALL;
             src.moved=src.scrolled=false;
         }
-        const int ambient=int(i)==lamp ? std::max(src.ambient,24) : src.ambient;
+        const int ambient=src.ambient;
         if (!first && dst.floorHeight==fx(-src.floor) && dst.ceilingHeight==fx(-src.ceiling) &&
             dst.ambient==fx(ambient)) continue;
         dst.floorHeight=dst.colFloorHeight=fx(-src.floor);
@@ -184,8 +192,16 @@ void planeUV(int index,bool floor,float x,float z,float& u,float& v)
     u=(surf.u-x*cs+z*sn)*8;
     v=(z*cs+x*sn-surf.v)*8;
 }
+const std::vector<const Impact*>& wallMarks(int sector) { return rooms[sector].marks; }
+const u8* bulletInk() { return bullet.pixels.data(); }
+const Sprite* impactSmoke(const Impact& mark)
+{
+    const unsigned frame=activeGame->impactAge(mark)*7/120;
+    return frame<smoke.size() ? &smoke[frame] : nullptr;
+}
 void closeWorld()
 {
+    activeGame=nullptr;
     activeMap=nullptr;
     PinedraGpu::reset();
     s_levelState={};
@@ -206,6 +222,9 @@ void openWorld(Game& g)
 {
     auto& map=g.level;
     activeMap=&map;
+    activeGame=&g;
+    bullet=sprite(g.directory,"BULLETHL.NWX");
+    smoke=spriteBank(g.directory,"SMOKE.NWX",6);
     const auto& rgb=map.palettes.at(0).rgb;
     const auto& cmap=map.colormaps.at(0).pixels;
     if (cmap.size()<sizeof(colors)) throw std::runtime_error("Short Outlaws colormap");
@@ -406,7 +425,9 @@ void draw(Game& g)
     const bool sight=g.scoped && g.gun==LongRifle && g.action!=Game::Load;
     PinedraGpu::setOutlawsSight(sight);
     u8* screen=vfb_getCpuBuffer();
+    for (const auto& mark:g.impacts) rooms[mark.sector].marks.push_back(&mark);
     drawWorld(screen,sector,colors,ramp);
+    for (const auto& mark:g.impacts) rooms[mark.sector].marks.clear();
     DrawRect clip{0,0,639,479};
     const int gun=g.hud.weapon;
     const auto& poses=g.guns[gun].poses;

@@ -853,6 +853,48 @@ void segment(RSector* sector, GPUCachedSector* cached, SegmentClipped* edge, boo
 #endif
             polygon({t->image,nullptr,t->width,t->height,nullptr,masked || decal,
                     decal ? Layout::Sign : Layout::World},quad,4,light,decal && (w.flags1 & WF1_ILLUM_SIGN),true,sector);
+#ifdef TFE_OUTLAWS
+            if (decal || ub<=ua) return;
+            // Keep each hole on the clipped wall band, including swinging
+            // doors. The original NWX cell is a single dark palette index.
+            for (const auto* mark:TFE_Outlaws::wallMarks(sector->index))
+            {
+                if (mark->wall!=w.id) continue;
+                const float u=mark->along*8.f;
+                const float left=std::max(ua,u-.5f),right=std::min(ub,u+.5f);
+                if (left>=right) continue;
+                const float fraction=std::max(0.f,std::min(1.f,(u-ua)/(ub-ua)));
+                const float ceiling=quad[0].p.y+fraction*(quad[1].p.y-quad[0].p.y);
+                const float floor=quad[3].p.y+fraction*(quad[2].p.y-quad[3].p.y);
+                const float high=std::max(ceiling,-mark->y-.0625f);
+                const float low=std::min(floor,-mark->y+.0625f);
+                if (high>=low) continue;
+                auto corner=[&](float at,float y) -> Point {
+                    const float t=(at-ua)/(ub-ua);
+                    return {{l.x+t*(r.x-l.x),y,l.z+t*(r.z-l.z)},.5f,.5f};
+                };
+                Point hole[]={corner(left,high),corner(right,high),corner(right,low),corner(left,low)};
+                polygon({TFE_Outlaws::bulletInk(),nullptr,1,1,nullptr,true,Layout::Sign},
+                        hole,4,light,false,false);
+                const auto* puff=TFE_Outlaws::impactSmoke(*mark);
+                if (!puff || u<ua || u>=ub) continue;
+                // Face the viewer and start just off the hit surface. NWX
+                // pivots supply the drift of the smoke as it dissipates.
+                const Vec3f hit=corner(u,-mark->y).p;
+                const float norm=1.f/std::max(.001f,std::hypot(s_cameraDir.x,s_cameraDir.z));
+                const float vx=s_cameraDir.z*norm,vz=-s_cameraDir.x*norm;
+                const int pw=padded(puff->width),ph=padded(puff->height);
+                auto billboard=[&](int i,int j) -> Point {
+                    const float offset=(puff->pivotX+i)/16.f;
+                    return {{hit.x+vx*offset+.25f*vz,hit.y+(puff->pivotY+j)/16.f,
+                             hit.z+vz*offset-.25f*vx},float(i)/pw,float(j)/ph};
+                };
+                Point cloud[]={billboard(0,0),billboard(puff->width,0),
+                               billboard(puff->width,puff->height),billboard(0,puff->height)};
+                polygon({puff->pixels.data(),nullptr,puff->width,puff->height,nullptr,true,Layout::Smoke},
+                        cloud,4,0,true);
+            }
+#endif
         };
         float u0=ua+fixed16ToFloat(off.x), u1=ub+fixed16ToFloat(off.x);
         if (supported(tex)) {
@@ -1073,9 +1115,15 @@ void drawScene(const uint32_t* palette, bool emissive)
     for (unsigned i=0;i<count;++i)
         if (!scene[i].material.masked && scene[i].material.layout!=Layout::Sky) submit(scene[i],palette,emissive);
     glEnable(GL_ALPHA_TEST);
+#ifdef TFE_OUTLAWS
+    bool hasSmoke=false;
+#endif
     for (unsigned i=0;i<count;++i) {
         const Batch& b=scene[i];
         if (!b.material.masked) continue;
+#ifdef TFE_OUTLAWS
+        if (b.material.layout==Layout::Smoke) { hasSmoke=true; continue; }
+#endif
         if (b.material.layout==Layout::Sign) {
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(-1,-2);
@@ -1083,6 +1131,19 @@ void drawScene(const uint32_t* palette, bool emissive)
         submit(b,palette,emissive);
         if (b.material.layout==Layout::Sign) glDisable(GL_POLYGON_OFFSET_FILL);
     }
+#ifdef TFE_OUTLAWS
+    if (hasSmoke && !emissive) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glAlphaFunc(GL_GREATER,0.f);
+        for (unsigned i=0;i<count;++i)
+            if (scene[i].material.layout==Layout::Smoke) submit(scene[i],palette,false);
+        glAlphaFunc(GL_GREATER,.5f);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+#endif
 }
 
 // Fixed-function equivalent of TFE's material, downsample and merge passes.
@@ -1343,7 +1404,7 @@ bool render(SDL_Renderer* renderer, const uint32_t* palette) {
 #ifdef TFE_OUTLAWS
         if (layout==Layout::Weapon) {
             glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
             glAlphaFunc(GL_GREATER,0.f);
         }
 #endif

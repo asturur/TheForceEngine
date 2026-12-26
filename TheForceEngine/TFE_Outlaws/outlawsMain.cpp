@@ -54,6 +54,9 @@ void enter(size_t index,bool carry=false)
     if (carry && previous && index>1 && level.mission!="RANCH")
     {
         game->owned=previous->owned;
+        for (int item:{Lantern,Oil,Lit}) game->script.inventory[item]=previous->quantity(item);
+        game->burnTicks=previous->burnTicks;
+        game->lampBrightness=previous->lampBrightness;
         for (int i=0;i<WeaponCount;i++)
         {
             game->guns[i].loaded=previous->guns[i].loaded;

@@ -122,6 +122,7 @@ void Game::serialize(Stream& stream,bool write,u32 version)
         if ((!a.stops.empty() && (size_t(a.current)>=a.stops.size() || size_t(a.goal)>=a.stops.size())) ||
             (a.stops.empty() && a.active)) throw std::runtime_error("Invalid INF stop");
     }
+    if (!write) { script.inventory.clear(); impacts.clear(); }
     for (int id=0;id<256;id++)
     {
         int count=script.inventory.count(id) ? script.inventory.at(id) : 0;
@@ -130,6 +131,18 @@ void Game::serialize(Stream& stream,bool write,u32 version)
         if (!write && count) script.inventory[id]=count;
     }
     ar.match(0x454e4421);
-    if (!write) { hud={}; bagOpen=false; }
+    if (!write)
+    {
+        // Pre-lamp saves never granted the starting equipment.
+        if (!level.mission.empty() && !quantity(Lantern))
+        {
+            script.inventory[Lantern]=1;
+            if (!quantity(Oil)) script.inventory[Oil]=initialOil;
+        }
+        burnTicks=0;
+        lampBrightness=lampOn() ? 1.f : 0.f;
+        hud={};
+        bagOpen=false;
+    }
 }
 }

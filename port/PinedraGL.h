@@ -28,7 +28,7 @@ extern "C" void glWindowOriginPND(GLenum origin);
 
 namespace PinedraGpu {
 namespace {
-enum class Layout { World, Weapon, Hud, Sign, Sky, Glyph, Hologram };
+enum class Layout { World, Weapon, Hud, Sign, Sky, Glyph, Hologram, Smoke };
 
 int padded(int n) {
     int p = 1;
@@ -132,14 +132,19 @@ void setTable(const Material& m, const uint32_t* palette) {
 #ifdef TFE_OUTLAWS
     // CD WORLD.LVT SHADE entries 1..13 are blend operations. Their
     // reserved palette colours are diagnostic magenta, never actual ink.
-    if (m.layout==Layout::Weapon || (m.cell && !m.reflectance))
+    if (m.layout==Layout::Weapon || m.layout==Layout::Smoke || (m.cell && !m.reflectance))
     {
         constexpr unsigned opacity[]={0,10,25,50,75,85,70,55,10,30,50,10,30,50};
         for (int i=1;i<=13;++i)
         {
             const unsigned rgb=i<5 ? 0xc8c8c8 : i<8 ? 0 : i<11 ? 0xff0000 : 0x0000ff;
-            const unsigned alpha=m.layout==Layout::Weapon ? (opacity[i]*255+50)/100 : 255;
-            colors[i]=rgb|(alpha<<24);
+            const unsigned alpha=!m.cell ? (opacity[i]*255+50)/100 : 255;
+            // Premultiply before bilinear sampling so transparent texels
+            // cannot add a dark outline to the weapon or muzzle flash.
+            const auto channel=[&](unsigned shift) {
+                return ((((rgb>>shift)&255)*alpha+127)/255)<<shift;
+            };
+            colors[i]=channel(0)|channel(8)|channel(16)|(alpha<<24);
         }
     }
 #endif
@@ -164,6 +169,14 @@ void updateWorldFilters(bool linear, bool mipmaps) {
     worldMag = mag;
     // The driver builds levels on demand from the palette-expanded image.
     for (const auto& t : textures) {
+#ifdef TFE_OUTLAWS
+        if (t.material.layout==Layout::Weapon) {
+            glBindTexture(GL_TEXTURE_2D,t.id);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,mag);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,mag);
+            continue;
+        }
+#endif
         if (!filterWorld(t.material)) continue;
         glBindTexture(GL_TEXTURE_2D, t.id);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, worldMin);
@@ -193,7 +206,7 @@ void evictTexture(Texture& t) {
 }
 
 void bindMaterial(const Material& m, const uint32_t* palette) {
-    const bool screen = m.layout == Layout::Weapon || m.layout == Layout::Hud || m.layout == Layout::Glyph;
+    const bool screen = m.layout == Layout::Smoke || m.layout == Layout::Weapon || m.layout == Layout::Hud || m.layout == Layout::Glyph;
 #ifdef TFE_OUTLAWS
     // Outlaws uses row-major indexed art for both panels and LAF text.
     const bool hud = m.layout == Layout::Hud || m.layout == Layout::Glyph;
@@ -242,7 +255,7 @@ void bindMaterial(const Material& m, const uint32_t* palette) {
             for (int y = 0; y < m.h; ++y) {
                 for (int x = 0; x < m.w; ++x) {
                     // Dark Forces BM textures are columns stored bottom up.
-                    int offset = hud ? y*m.w+x : x*m.h+(m.h-1-y);
+                    int offset = (hud || m.layout==Layout::Smoke) ? y*m.w+x : x*m.h+(m.h-1-y);
                     indices[y*w+x] = pixels[offset];
                 }
             }
@@ -255,6 +268,10 @@ void bindMaterial(const Material& m, const uint32_t* palette) {
     glBindTexture(GL_TEXTURE_2D, id);
     GLint minFilter = GL_NEAREST, magFilter = GL_NEAREST;
 #ifdef TFE_GPU_3D
+#ifdef TFE_OUTLAWS
+    // Follow the existing bilinear toggle without mipmapping the overlay.
+    if (m.layout==Layout::Weapon) minFilter=magFilter=worldMag;
+#endif
     if (filterWorld(m)) {
         minFilter = worldMin;
         magFilter = worldMag;

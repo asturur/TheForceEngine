@@ -57,7 +57,8 @@ struct Game
     bool scoped=false,hudVisible=true,bagOpen=false;
     float mapZoom=2;
     HudState hud;
-    float stamina=100, submerged=0;
+    float stamina=100, submerged=0, lampBrightness=0;
+    int initialOil=0,oilCapacity=0,burnTicks=0;
     void updateHud(float seconds);
     void browse(int direction);
     int quantity(int id) const;
@@ -68,6 +69,10 @@ struct Game
     unsigned effects = 0;
     std::map<std::string,ActorBank> actorBanks;
     std::vector<Target> targets;
+    // Cosmetic only. Wall-local distance follows a moving door leaf.
+    static constexpr int maxImpacts=64;
+    std::vector<Impact> impacts;
+    unsigned impactAge(const Impact& mark) const { return ticks-mark.created; }
     struct Gun
     {
         int capacity, ammo, loaded, saved, pellets;

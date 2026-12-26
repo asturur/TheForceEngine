@@ -91,6 +91,13 @@ Game::Game(Level& map, const std::string& dir) : level(map)
 {
     const auto motion = fields(dir+"/AIR.PHY"), james = fields(dir+"/CIDJAMES.ITM");
     loadMovementSound(dir+"/CASHOPEN.WAV");
+    loadMovementSound(dir+"/LIGHT.WAV");
+    // Acquiring IOIL grants the item's default quantity before James's
+    // starting allowance is added.
+    const auto oil=fields(dir+"/IOIL.ITM");
+    oilCapacity=int(oil.at("MAX_COUNT"));
+    check(oilCapacity>0 && oilCapacity<=100000,"Invalid oil capacity");
+    initialOil=std::max(0,std::min(oilCapacity,int(oil.at("COUNT")+james.at("START_COUNT_5"))));
     const auto player = fields(dir+"/PLAYER.ITM");
     restEnergy=james.at("E_REST");
     moveEnergy=james.at("E_MOVE");
@@ -285,6 +292,9 @@ void Game::reset(const Camera& start)
     {
         script=Mission{};
         script.read(level,directory+"/story/");
+        // James starts with portable light and the oil listed in CIDJAMES.
+        script.inventory[Lantern]=1;
+        script.inventory[Oil]=initialOil;
     }
     eye = start;
     sector = -1;
@@ -329,6 +339,7 @@ void Game::reset(const Camera& start)
     hits = opened = 0;
     life = 100;
     ticks = defeated = 0;
+    impacts.clear();
     random = 17;
     hurt = 0;
     gun = -1;
@@ -341,6 +352,8 @@ void Game::reset(const Camera& start)
     hud={};
     stamina=100;
     submerged=0;
+    burnTicks=0;
+    lampBrightness=0;
     bagOpen=false;
 }
 
@@ -531,11 +544,13 @@ void Game::useBag()
 
 void Game::toggleLamp()
 {
-    if (!quantity(Lantern)) script.notify("LANTERN REQUIRED");
+    if (level.sectors[sector].flags&128) script.notify("UNDERWATER");
+    else if (!quantity(Lantern)) script.notify("LANTERN REQUIRED");
     else if (!quantity(Oil)) script.notify("OUT OF OIL");
     else
     {
         script.inventory[Lit]=!lampOn();
+        if (lampOn()) playMovementSound(directory+"/LIGHT.WAV",.7f);
         hud.selected=Lantern;
         script.notify(lampOn() ? "LANTERN ON" : "LANTERN OFF");
     }
@@ -841,13 +856,25 @@ void Game::pellet(float yaw, float pitch,bool alternate)
         if (!exit) return;
         const float y=eye.y+slope*limit;
         const float x=eye.x+direction.x*limit,z=eye.z+direction.z*limit;
+        // The ray may have already left this room through a floor or roof.
+        if (y<=s.groundY(x,z) || y>=s.roofY(x,z)) return;
         const int next=opening(*exit,x,y,z);
         script.event(*this,room,exit->id,256);
         // Closed switches still receive a shot on their far side.
         const int other=next>=0 ? next : exit->next;
         if (other>=0)
             script.event(*this,other,level.sectors[other].walls[exit->reverse(other)].id,512);
-        if (next<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z) || covered(level,s,*exit,next,x,y,z)) return;
+        if (next<0 || covered(level,s,*exit,next,x,y,z))
+        {
+            if (gun!=Knife && gun!=Fists)
+            {
+                const int wall=int(exit-s.walls.data());
+                const Point start=Segment(s,wall).a;
+                if (impacts.size()==maxImpacts) impacts.erase(impacts.begin());
+                impacts.push_back({room,wall,std::hypot(x-start.x,z-start.z),y,ticks});
+            }
+            return;
+        }
         near=limit+epsilon;
         room=next;
     }
@@ -985,10 +1012,16 @@ void Game::step(const Input& input)
     submerged=(level.sectors[sector].flags&128) ? std::min(30.f,submerged+tick) : 0;
     hud.bob=std::fmod(hud.bob+motion*tick*13.f,6.2831853f);
     hud.sway=approach(hud.sway,grounded ? motion : 0.f,tick*5);
-    if (!(ticks%120) && lampOn() && !--script.inventory[Oil])
+    if (submerged>0 && lampOn()) script.inventory[Lit]=0;
+    lampBrightness=approach(lampBrightness,lampOn() ? 1.f : 0.f,tick);
+    if (lampOn() && ++burnTicks>=120)
     {
-        script.inventory[Lit]=0;
-        script.notify("OUT OF OIL");
+        burnTicks=0;
+        if (--script.inventory[Oil]==0)
+        {
+            script.inventory[Lit]=0;
+            script.notify("OUT OF OIL");
+        }
     }
     if (ticks%120==0 && !level.mission.empty())
     {
@@ -1500,6 +1533,17 @@ void Game::combatTest()
         check(hud.selected==Lantern,"Inventory wrap");
         toggleLamp();
         check(lampOn(),"Lamp failed to light");
+        script.inventory[Oil]=2;
+        for (int i=0;i<119;i++) step({});
+        check(quantity(Oil)==2 && lampBrightness>.9f,"Incorrect lantern fade or early burn");
+        toggleLamp();
+        for (int i=0;i<120;i++) step({});
+        check(quantity(Oil)==2 && lampBrightness<.01f,"Unlit lantern burned oil");
+        toggleLamp();
+        step({});
+        check(quantity(Oil)==1,"Burn time lost after toggle");
+        for (int i=0;i<120;i++) step({});
+        check(!lampOn() && !quantity(Oil) && !quantity(Lit),"Empty lamp stayed lit");
         script=Mission{};
         reset({-468,0,264,0,0});
         Input trigger,load;
@@ -1641,6 +1685,12 @@ void Game::storyTest()
         masked.textures.push_back({2,1,{8,0},{}});
         check(covered(masked,from,gate,1,0,0,0) && !covered(masked,from,gate,1,.15f,0,0),
               "Masked wall did not distinguish cover from holes");
+        // The player can light the lamp before finding any ground items.
+        check(quantity(Lantern) && quantity(Oil)==60,"Missing starting lamp or oil");
+        toggleLamp();
+        check(lampOn(),"No starting lamp");
+        toggleLamp();
+
         // Hideout 49 is an unnamed LVT door. From the far side the ray
         // crosses 358 -> 88 -> 348 before it touches the panel.
         const auto originalEye=eye;
@@ -1667,29 +1717,69 @@ void Game::storyTest()
         eye=originalEye;
         sector=originalSector;
         feet=originalFeet;
-        const int room=script.names.at("MHBRASS");
-        script.event(*this,room,0,32);
-        check(!script.notices.empty() && script.notices.back().text==script.messages.at(801),"No locked-door feedback");
-        const auto& vertices=script.movers.at(room);
-        check(!vertices.empty(),"Missing brass door vertices");
-        auto key=std::find_if(targets.begin(),targets.end(),[](const Target& t){return t.health>0 && t.definition.use==101;});
-        check(key!=targets.end(),"Missing brass key");
-        sector=key->sector;
-        eye=key->position;
-        eye.y+=4;
-        script.step(*this,false);
-        check(script.inventory[101] && key->health==0,"Brass key not collected");
-        check(hud.selected==101 && !script.notices.empty() && script.notices.back().text==script.messages.at(301),
-              "Brass key card or localized message missing");
-        script.event(*this,room,0,32);
-        for (int i=0;i<190;i++) script.step(*this,false);
-        bool rotated=false;
-        for (auto v:vertices)
-        {
-            auto p=level.sectors[v.sector].shape.vtx[v.index];
-            rotated|=std::hypot(p.x-v.base.x,p.z-v.base.z)>1;
-        }
-        check(rotated,"Brass door did not rotate");
+        // Use the actual door geometry and pickups, including the differing
+        // order of pickup and "key required" message numbers in LOCAL.MSG.
+        auto lockTest=[&](const std::string& name,int keyId,int denied,int from,float x,float z,float yaw) {
+            const int room=script.names.at(name);
+            const auto& vertices=script.movers.at(room);
+            check(!vertices.empty(),"Missing moving geometry "+name);
+            auto moved=[&]() {
+                for (const auto& v:vertices)
+                {
+                    const auto p=level.sectors[v.sector].shape.vtx[v.index];
+                    if (std::hypot(p.x-v.base.x,p.z-v.base.z)>.1f) return true;
+                }
+                return false;
+            };
+            auto interact=[&]() {
+                sector=from;
+                feet=level.sectors[from].groundY(x,z);
+                eye={x,feet+body-head,z,yaw,0};
+                script.notices.clear();
+                script.step(*this,true);
+                for (int i=0;i<190;++i) script.step(*this,false);
+            };
+            for (int test:{0,100,101,102})
+            {
+                if (test==keyId) continue;
+                for (int id=100;id<=102;++id) script.inventory.erase(id);
+                if (test) script.inventory[test]=1;
+                interact();
+                check(!moved() && !script.notices.empty() && script.notices.back().text==script.messages.at(denied),
+                      "Missing or wrong key bypassed lock or gave wrong feedback "+name);
+            }
+            auto key=std::find_if(targets.begin(),targets.end(),[&](const Target& t){
+                return t.health>0 && t.definition.use==keyId;
+            });
+            check(key!=targets.end(),"Missing pickup for "+name);
+            sector=key->sector;
+            eye=key->position;
+            eye.y+=4;
+            script.step(*this,false);
+            check(quantity(keyId)>0 && key->health==0 && hud.selected==keyId &&
+                  !script.notices.empty() && script.notices.back().text==script.messages.at(200+keyId),
+                  "Key pickup, inventory card or message failed "+name);
+            interact();
+            check(moved() && quantity(keyId)>0 && script.notices.empty(),"Correct key failed "+name);
+        };
+        // A bullet crosses the open threshold and hits the closed panel.
+        sector=358;
+        eye={634,3.49f,230,-90,0};
+        pellet(-90,0,false);
+        check(impacts.size()==1 && impacts.back().sector==348 &&
+              level.sectors[348].walls[impacts.back().wall].next==49,
+              "Impact on threshold instead of door");
+        pellet(-90,75,false);
+        check(impacts.size()==1,"Wall mark above ceiling");
+        for (int i=0;i<maxImpacts+1;++i) pellet(-90,0,false);
+        check(impacts.size()==maxImpacts,"Unbounded impact history");
+        impacts.clear();
+        lockTest("BIRON",100,802,355,564,284,180);
+        lockTest("MHBRASS",101,801,374,437,405,0);
+        lockTest("RHSTEEL",102,800,400,465,139,0);
+        eye=originalEye;
+        sector=originalSector;
+        feet=originalFeet;
         const int window=script.names.at("AWINTRIG");
         script.event(*this,window,0x31815,32);
         for (int i=0;i<60;i++) script.step(*this,false);
@@ -1702,7 +1792,7 @@ void Game::storyTest()
             if (a.name=="AWINDOW") check(a.current==2,"Window did not finish its timed stop");
             if (a.name=="AWINTRIG") check(!a.enabled,"One-shot trigger still enabled");
         }
-        std::puts("Hideout: lock denial, pickup, brass door rotation and window signal passed");
+        std::puts("Hideout: iron, brass and steel key pickups, wrong-key denial, door movement and window passed");
     }
     for (auto& carrier:targets)
     {
