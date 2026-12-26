@@ -1,4 +1,7 @@
 #ifdef TFE_GPU_3D
+#ifdef TFE_OUTLAWS
+#include <TFE_Outlaws/Runtime/gallery.h>
+#endif
 #include <memory>
 #include <vector>
 #endif
@@ -1141,8 +1144,24 @@ namespace TFE_Jedi
 			RSector* next = wall->nextSector;
 			assert(next);
 
+#ifdef TFE_OUTLAWS
+            const int second=TFE_Outlaws::secondPortal(curSector->index,wall->id);
+            for (int opening=0;opening<(second<0 ? 1 : 2);opening++)
+            {
+                if (opening) next=&s_levelState.sectors[second];
+                auto bound=[&](Vec2f p,bool floor)
+                {
+                    float a=TFE_Outlaws::planeY(curSector->index,floor,p.x,p.z);
+                    float b=TFE_Outlaws::planeY(next->index,floor,p.x,p.z);
+                    return floor ? min(a,b) : max(a,b);
+                };
+                Vec3f p0={portal->v0.x,min(bound(portal->v0,false),bound(portal->v1,false)),portal->v0.z};
+                Vec3f p1={portal->v1.x,max(bound(portal->v0,true),bound(portal->v1,true)),portal->v1.z};
+                if (p0.y>=p1.y) continue;
+#else
 			Vec3f p0 = { portal->v0.x, portal->seg->portalY0, portal->v0.z };
 			Vec3f p1 = { portal->v1.x, portal->seg->portalY1, portal->v1.z };
+#endif
 
 			// Clip the portal by the current frustum, and return if it is culled.
 			// Note that the near plane is ignored since portals can overlap and intersect in vanilla.
@@ -1170,6 +1189,9 @@ namespace TFE_Jedi
 
 				count++;
 			}
+#ifdef TFE_OUTLAWS
+            }
+#endif
 			segment = segment->next;
 		}
 		return count;
@@ -1468,6 +1490,12 @@ namespace TFE_Jedi
 				portalY0 = fixed16ToFloat(openTop);
 				portalY1 = fixed16ToFloat(openBot);
 
+#ifdef TFE_OUTLAWS
+                // The second opening or the high end of a slope may be visible
+                // even if the primary opening is shut at the hinge.
+                if (TFE_Outlaws::secondPortal(curSector->index,w)>=0) isPortal=true;
+                else
+#endif
 				if (openSize > 0)
 				{
 					// Is the portal inside the view frustum?

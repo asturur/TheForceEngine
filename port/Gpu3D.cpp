@@ -2,6 +2,9 @@
 // Positions stay in world space through batching. OpenGL handles the view
 // transform, perspective division, near clipping, depth and texturing.
 #define GL_GLEXT_PROTOTYPES 1
+#ifdef TFE_OUTLAWS
+#include <TFE_Outlaws/Runtime/gallery.h>
+#endif
 #include "PinedraGL.h"
 #include "PinedraLights.h"
 #include <TFE_Jedi/Level/levelData.h>
@@ -691,11 +694,17 @@ bool polygon(Material material, const Point* points, int n, int light=0, bool fu
     return true;
 }
 
-void flat(const RSector* sector,const TextureData* tex, Vec2f a, Vec2f b, float height, vec2_fixed offset) {
+void flat(const RSector* sector,const TextureData* tex, Vec2f a, Vec2f b, float height, vec2_fixed offset, bool floor) {
     if (!supported(tex)) return;
     auto vertex = [&](float x,float z) -> Point {
+#ifdef TFE_OUTLAWS
+        float u,v;
+        TFE_Outlaws::planeUV(sector->index,floor,x,z,u,v);
+        return {{x,TFE_Outlaws::planeY(sector->index,floor,x,z),z},v/tex->height,u/tex->width};
+#else
         return {{x,height,z}, (z-fixed16ToFloat(offset.z))*8/tex->height,
                 (fixed16ToFloat(offset.x)-x)*8/tex->width};
+#endif
     };
     // Each visible edge sweeps a triangle back to the eye's XZ. The
     // portal's near plane removes the part in the preceding sector.
@@ -755,10 +764,16 @@ void segment(RSector* sector, GPUCachedSector* cached, SegmentClipped* edge, boo
         skyTexture=*sector->floorTex;
         skyOffset=sector->floorOffset;
     }
-    if (sector->floorTex && bottom>s_cameraPos.y && !(sector->flags1 & SEC_FLAGS1_PIT))
-        flat(sector,*sector->floorTex,a,b,bottom,sector->floorOffset);
-    if (sector->ceilTex && top<s_cameraPos.y && !(sector->flags1 & SEC_FLAGS1_EXTERIOR))
-        flat(sector,*sector->ceilTex,a,b,top,sector->ceilOffset);
+#ifdef TFE_OUTLAWS
+    const float eyeFloor=TFE_Outlaws::planeY(sector->index,true,s_cameraPos.x,s_cameraPos.z);
+    const float eyeCeil=TFE_Outlaws::planeY(sector->index,false,s_cameraPos.x,s_cameraPos.z);
+#else
+    const float eyeFloor=bottom,eyeCeil=top;
+#endif
+    if (sector->floorTex && eyeFloor>s_cameraPos.y && !(sector->flags1 & SEC_FLAGS1_PIT))
+        flat(sector,*sector->floorTex,a,b,bottom,sector->floorOffset,true);
+    if (sector->ceilTex && eyeCeil<s_cameraPos.y && !(sector->flags1 & SEC_FLAGS1_EXTERIOR))
+        flat(sector,*sector->ceilTex,a,b,top,sector->ceilOffset,false);
 
     if (solid || ((sector->flags1 & SEC_FLAGS1_NOWALL_DRAW) &&
         (sector->flags1 & (SEC_FLAGS1_PIT|SEC_FLAGS1_EXTERIOR)))) return;
@@ -768,14 +783,62 @@ void segment(RSector* sector, GPUCachedSector* cached, SegmentClipped* edge, boo
     if (len2<1e-10f) return;
     const float scale=fixed16ToFloat(w.length)*8/len2;
     const float ua=((a.x-x)*dx+(a.z-z)*dz)*scale, ub=((b.x-x)*dx+(b.z-z)*dz)*scale;
+#ifdef TFE_OUTLAWS
+    // Joined walls may have a different opening at each end. Clip an
+    // inverted edge to zero and keep V anchored to the authored baseline.
+    enum class Band { Middle, Upper, Lower, Mask, Divider };
+    const int second=TFE_Outlaws::secondPortal(sector->index,w.id);
+    RSector* upperRoom=w.nextSector;
+    RSector* lowerRoom=w.nextSector;
+    if (second>=0 && w.nextSector)
+    {
+        lowerRoom=&s_levelState.sectors[second];
+        if (upperRoom->floorHeight>lowerRoom->floorHeight) std::swap(upperRoom,lowerRoom);
+    }
+    Band band=Band::Middle;
+#endif
     auto panel = [&](const TextureData* tex, vec2_fixed off, float y0, float y1, float base,
                      bool masked, bool sign) {
+#ifndef TFE_OUTLAWS
         if (y0>=y1) return;
+#endif
         const int light = floor16(w.wallLight);
         auto face = [&](const TextureData* t, Vec2f l, Vec2f r, float hi, float lo,
                         float u0, float u1, float v0, float v1, bool decal) {
             Point quad[] = {{{l.x,hi,l.z},v0,u0},{{r.x,hi,r.z},v0,u1},
                             {{r.x,lo,r.z},v1,u1},{{l.x,lo,l.z},v1,u0}};
+#ifdef TFE_OUTLAWS
+            if (!decal)
+            {
+                bool visible=false;
+                for (int j=0;j<2;j++)
+                {
+                    Point& upper=quad[j];
+                    Point& lower=quad[3-j];
+                    const Vec2f p=j ? r : l;
+                    auto y=[&](RSector* s,bool floor){return TFE_Outlaws::planeY(s->index,floor,p.x,p.z);};
+                    float ceiling=y(sector,false),floor=y(sector,true);
+                    if (band==Band::Upper) floor=std::min(floor,y(upperRoom,false));
+                    else if (band==Band::Lower) ceiling=std::max(ceiling,y(lowerRoom,true));
+                    else if (band==Band::Divider)
+                    {
+                        ceiling=std::max(ceiling,y(upperRoom,true));
+                        floor=std::min(floor,y(lowerRoom,false));
+                    }
+                    else if (band==Band::Mask)
+                    {
+                        ceiling=std::max(ceiling,y(w.nextSector,false));
+                        floor=std::min(floor,y(w.nextSector,true));
+                    }
+                    visible|=floor>ceiling;
+                    upper.p.y=ceiling;
+                    lower.p.y=std::max(floor,ceiling);
+                    upper.s+=(hi-upper.p.y)*8/t->height;
+                    lower.s+=(lo-lower.p.y)*8/t->height;
+                }
+                if (!visible) return;
+            }
+#endif
             polygon({t->image,nullptr,t->width,t->height,nullptr,masked || decal,
                     decal ? Layout::Sign : Layout::World},quad,4,light,decal && (w.flags1 & WF1_ILLUM_SIGN),true,sector);
         };
@@ -807,10 +870,29 @@ void segment(RSector* sector, GPUCachedSector* cached, SegmentClipped* edge, boo
         return;
     }
     float nt=fixed16ToFloat(next->ceilingHeight), nb=fixed16ToFloat(next->floorHeight);
+#ifdef TFE_OUTLAWS
+    if (second>=0)
+    {
+        nt=fixed16ToFloat(upperRoom->ceilingHeight);
+        nb=fixed16ToFloat(lowerRoom->floorHeight);
+        const float dividerTop=fixed16ToFloat(upperRoom->floorHeight);
+        const float dividerBottom=fixed16ToFloat(lowerRoom->ceilingHeight);
+        band=Band::Divider;
+        panel(w.midTex,w.midOffset,dividerTop,dividerBottom,dividerBottom,false,false);
+    }
+    band=Band::Upper;
+    if (!(upperRoom->flags1 & SEC_FLAGS1_EXT_ADJ))
+        panel(w.topTex,w.topOffset,top,std::min(bottom,nt),nt,false,false);
+    band=Band::Lower;
+    if (!(lowerRoom->flags1 & SEC_FLAGS1_EXT_FLOOR_ADJ))
+        panel(w.botTex,w.botOffset,std::max(top,nb),bottom,bottom,false,false);
+    band=Band::Mask;
+#else
     if ((w.drawFlags&::WDF_TOP) && !(next->flags1 & SEC_FLAGS1_EXT_ADJ))
         panel(w.topTex,w.topOffset,top,std::min(bottom,nt),nt,false,!(w.drawFlags&::WDF_BOT));
     if ((w.drawFlags&::WDF_BOT) && !(next->flags1 & SEC_FLAGS1_EXT_FLOOR_ADJ))
         panel(w.botTex,w.botOffset,std::max(top,nb),bottom,bottom,false,true);
+#endif
     if (w.flags1 & WF1_ADJ_MID_TEX)
         panel(w.midTex,w.midOffset,std::max(top,nt),std::min(bottom,nb),std::min(bottom,nb),true,false);
 }

@@ -530,7 +530,14 @@ bool validatePath()
 	if (!TFE_Paths::hasPath(PATH_SOURCE_DATA)) { return false; }
 
 	char testFile[TFE_MAX_PATH];
-	// if (game->id == Game_Dark_Forces)
+#ifdef TFE_OUTLAWS
+	if (TFE_Settings::getGame()->id == Game_Outlaws)
+	{
+		snprintf(testFile, sizeof(testFile), "%sGALLERY.LVB", TFE_Paths::getPath(PATH_SOURCE_DATA));
+		return FileUtil::exists(testFile);
+	}
+	else
+#endif
 	{
 		// Does DARK.GOB exist?
 		sprintf(testFile, "%s%s", TFE_Paths::getPath(PATH_SOURCE_DATA), "DARK.GOB");
@@ -594,7 +601,14 @@ int main(int argc, char* argv[])
 
 #ifdef TFE_PINEDRA
 	firstRun = false;
+#ifdef TFE_OUTLAWS
+	s_startupGame = Game_Outlaws;
+	auto* selectedGame = TFE_Settings::getGame();
+	selectedGame->id = GameID(s_startupGame);
+	strcpy(selectedGame->game, TFE_Settings::c_gameName[s_startupGame]);
+#else
 	s_startupGame = Game_Dark_Forces;
+#endif
 	auto* video = TFE_Settings::getGraphicsSettings();
 	video->rendererIndex = 0;
 	video->widescreen = false; // The classic framebuffer remains 4:3.
@@ -605,7 +619,7 @@ int main(int argc, char* argv[])
 	// The swap interval follows the display, including high-refresh HDMI.
 	// Avoid a second fixed-rate limiter when the driver already waits.
 	video->frameRateLimit = 0;
-	auto& source = TFE_Settings::getGameSettings()->header[Game_Dark_Forces];
+	auto& source = TFE_Settings::getGameSettings()->header[s_startupGame];
 	const char* data = SDL_getenv("TFE_GAME_DATA");
 	if (data && *data)
 		snprintf(source.sourcePath, sizeof(source.sourcePath), "%s/", data);

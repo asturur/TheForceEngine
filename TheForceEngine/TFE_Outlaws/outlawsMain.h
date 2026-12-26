@@ -15,5 +15,14 @@ namespace TFE_Outlaws
 		void pauseSound(bool pause) override;
 		void restartMusic() override;
 		void exitGame() override;
+#ifdef TFE_OUTLAWS
+        bool canSave() override;
+        bool serializeGameState(Stream* stream,const char* filename,bool write) override;
+        void getModList(char* list) override { list[0]=0; }
+        void loopGame() override;
+        bool isPaused() override;
+        void getLevelName(char* name) override;
+        void getLevelId(char* name) override;
+#endif
 	};
 }

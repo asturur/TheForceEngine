@@ -1,0 +1,1267 @@
+#include "game.h"
+#include "effects.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+namespace TFE_Outlaws
+{
+namespace
+{
+constexpr float radians = 0.017453293f;
+constexpr float epsilon = 0.0001f;
+void check(bool ok, const std::string& message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+
+using Fields = std::map<std::string,float>;
+Fields fields(const std::string& path)
+{
+    std::ifstream file(path);
+    check(bool(file), "Missing " + path + " (rerun scripts/prepare.py)");
+    Fields result;
+    std::string line, key, type;
+    while (std::getline(file,line))
+    {
+        std::istringstream row(line.substr(0,line.find('#')));
+        if (!(row >> type)) continue;
+        if (type == "FLOAT" || type == "INT") row >> key;
+        else if (type == "ACCEL" || type == "DECEL") { row >> key; key = type; }
+        else key = type;
+        float n;
+        if (row >> n)
+        {
+            check(std::isfinite(n) && std::abs(n) < 100000, "Bad parameter in " + path);
+            result[key] = n;
+        }
+    }
+    return result;
+}
+
+int named(const Level& level, const std::string& name)
+{
+    for (size_t i = 0; i < level.sectors.size(); ++i)
+        if (!name.empty() && level.sectors[i].name == name) return int(i);
+    throw std::runtime_error("Missing Gallery sector " + name);
+}
+
+float approach(float value, float goal, float amount)
+{
+    return value + std::max(-amount, std::min(amount, goal-value));
+}
+
+struct Point { float x,z; };
+Point operator-(Point a, Point b) { return {a.x-b.x, a.z-b.z}; }
+float dot(Point a, Point b) { return a.x*b.x+a.z*b.z; }
+float cross(Point a, Point b) { return a.x*b.z-a.z*b.x; }
+
+struct Segment
+{
+    Point a, b;
+    Segment(const Sector& s, size_t i)
+    {
+        const auto e = s.shape.edge[i];
+        const auto p = s.shape.vtx[e.i0], q = s.shape.vtx[e.i1];
+        a = {p.x,p.z};
+        b = {q.x,q.z};
+    }
+    Point nearest(Point p) const
+    {
+        const Point d = b-a;
+        const float u = std::max(0.f,std::min(1.f,dot(p-a,d)/dot(d,d)));
+        return {a.x+u*d.x,a.z+u*d.z};
+    }
+    // Gallery boundaries run clockwise. Only the outgoing side counts.
+    float exit(Point origin, Point direction) const
+    {
+        const Point edge = b-a;
+        const float denom = cross(edge,direction);
+        if (denom <= 0) return -1;
+        const float u = cross(origin-a,direction)/denom;
+        return u < -epsilon || u > 1+epsilon ? -1 : cross(edge,a-origin)/denom;
+    }
+};
+}
+
+Game::Game(Level& map, const std::string& dir) : level(map)
+{
+    const auto motion = fields(dir+"/AIR.PHY"), james = fields(dir+"/CIDJAMES.ITM");
+    const auto player = fields(dir+"/PLAYER.ITM");
+    height = player.at("HEIGHT");
+    head = james.at("HEAD_HEIGHT");
+    radius = james.at("RADIUS");
+    divisor = james.at("CROUCH_DIV");
+    speed = motion.at("MAX_VEL:");
+    jumpSpeed = motion.at("JUMP_VEL:");
+    stepHeight = motion.at("STEP_HEIGHT:");
+    airControl = motion.at("OFF_GROUND_ABILITY:");
+    accel = motion.at("ACCEL");
+    brake = motion.at("DECEL");
+    turnRate = motion.at("BODY_YAW_RATE:");
+    pitchRate = motion.at("PITCH_RATE:");
+    const auto tnt=fields(dir+"/PDYNAM.ITM");
+    blastRange=tnt.at("RADIUS");
+    wallRange=tnt.at("WALL_RADIUS");
+    blastDamage=tnt.at("DAMAGE");
+    fuse=tnt.at("LIFE")*.001f;
+    throwPitch=tnt.at("THROW_PITCH");
+    throwSpeed=tnt.at("RATE")/20;
+    const char* configs[]={"IPISTOL","IRIFLE","ISGUN","IDBSGUN","ISAWGUN","IDYNAM","IKNIFE","IGATGUN","IFIST"};
+    const char* sprites[]={"IJPISTOL.NWX","IJRIFLE.NWX","IJSHTGUN.NWX","IJDBSGUN.NWX","IJSAWGUN.NWX",
+                           "IJDYNAM.NWX","IJKNIFE.NWX","IGATGUN.NWX","IJFIST.NWX"};
+    const int totals[]={int(player.at("ST_BULL")),int(player.at("ST_CART")),10,6,6,1,1,100,1};
+    const int frames[]={6,6,6,6,6,6,4,5,5};
+    const float delays[]={.4f,.55f,.78f,.29f,.29f,1.f,.5f,.05f,.45f};
+    for (int i=0;i<WeaponCount;++i)
+    {
+        auto cfg = fields(dir+"/"+configs[i]+".ITM");
+        auto& g = guns[i];
+        g.capacity = i==Fists ? 1 : int(cfg.at("SHOT_CAPACITY"));
+        g.ammo = totals[i];
+        g.range = cfg.at("RANGE_1");
+        g.damage = cfg.at("DAMAGE_1");
+        g.pellets = int(cfg.at("SHOT_MULTIPLES"));
+        g.spread = cfg.at("SPREAD_1");
+        g.delay = delays[i];
+        check(g.capacity > 0 && g.capacity <= 100 && g.ammo >= g.capacity &&
+              g.pellets >= 1 && g.pellets <= 16 && (i==Dynamite || g.damage > 0) && g.range > 0, "Invalid weapon");
+        for (int j=0;j<6;++j) g.frames.push_back(sprite(dir,sprites[i],std::min(j,frames[i]-1)+(i==0 ? 2 : 0)));
+    }
+    check(radius >= .5f && radius <= 3 && height > head && divisor >= 1 && speed > 0 &&
+          speed*tick < radius,
+          "Unsupported Gallery player settings");
+    for (const Sector& s : map.sectors) initial.push_back({s.floor,s.ceiling,s.ambient});
+    sector = map.start;
+    eye = map.spawn;
+    directory=dir;
+    pending.resize(map.sectors.size());
+    seen.resize(map.sectors.size());
+    std::map<std::string,Sprite> poses;
+    for (const auto& obj : map.objects)
+    {
+        check(!obj.name.empty() && obj.name.size() <= 16 &&
+              obj.name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == std::string::npos,
+              "Invalid actor name");
+        int room = -1;
+        for (size_t j = 0; j < map.sectors.size(); ++j)
+            if (map.sectors[j].id == obj.sectorId) room = int(j);
+        check(room >= 0, "Invalid actor sector");
+        const bool gallery=map.mission.empty();
+        const auto& d=obj.definition;
+        const auto item=gallery ? fields(dir+"/"+obj.name+".ITM") : Fields{};
+        const float hp=obj.dormant ? 0.f : gallery ? (item.count("HEALTH") ? item.at("HEALTH") : 2.f) : std::max(1.f,d.health);
+        targets.emplace_back();
+        auto& target=targets.back();
+        target.definition=d;
+        target.homeSector=target.sector=room;
+        target.dropIndex=obj.dropIndex;
+        target.aggression=d.aggression;
+        for (auto* sound:{&target.definition.shot,&target.definition.hurt,&target.definition.death})
+        {
+            if (sound->empty() || *sound=="-") { sound->clear(); continue; }
+            *sound=dir+"/story/"+*sound;
+            loadMovementSound(*sound);
+        }
+        target.position=target.home=obj.position;
+        target.health=hp;
+        target.scenery=obj.name=="HORSEND" || d.kind=="SCENERY" || d.kind=="PICKUP";
+        const auto file=gallery ? obj.name+".NWX" : d.anim;
+        const auto folder=gallery ? dir : dir+"/story/"+map.mission;
+        if (file.find(".3DO")!=std::string::npos)
+        {
+            health.push_back(hp);
+            continue;
+        }
+        if (!poses.count(file)) poses[file]=sprite(folder,file);
+        target.art=poses.at(file);
+        if (obj.name.compare(0,3,"BGY")==0 && file.size()==8 && file[3]>='1' && file[3]<='9')
+        {
+            const int type=file[3]-'0';
+            if (!poses.count(file+"!")) poses[file+"!"]=sprite(folder,file,type<=3 ? 23 : type<=6 ? 22 : 6);
+            target.attack=poses.at(file+"!");
+            if (item.count("AGGRESSIVENESS")) target.aggression=item.at("AGGRESSIVENESS");
+        }
+        else if (d.kind=="BOSS" || d.kind=="GUNMAN") target.attack=target.art;
+        health.push_back(hp);
+        if (obj.name == "HORSEND") horseRadius = item.at("RADIUS");
+    }
+    if (level.mission.empty()) readScript(dir+"/GALLERY.INF");
+    reset(map.spawn);
+}
+
+// Only the line triggers and mover classes used by the CD 2 shooting range.
+void Game::readScript(const std::string& path)
+{
+    std::ifstream in(path);
+    check(bool(in), "Missing Gallery script");
+    gate = named(level,"CRITTERS");
+    flicker = named(level,"FLICKER");
+    slave = -1;
+    std::string line, command, type, token, name;
+    int room = -1;
+    Plate* plate = nullptr;
+    Motion* motion = nullptr;
+    while (std::getline(in,line))
+    {
+        std::istringstream row(line);
+        if (!(row >> command)) continue;
+        if (command == "ITEM:")
+        {
+            check(bool(row >> type >> token >> name), "Bad Gallery item");
+            room = named(level,name);
+            plate = nullptr;
+            motion = nullptr;
+            if (type == "LINE")
+            {
+                char hash;
+                u32 id;
+                check(bool(row >> token >> hash >> std::hex >> id) && hash == '#', "Bad line ID");
+                const auto& walls = level.sectors[room].walls;
+                check(std::any_of(walls.begin(),walls.end(),[&](const Wall& w){ return w.id == id; }),
+                      "Trigger wall does not belong to sector");
+                plate = &plates[id];
+            }
+        }
+        else if (command == "CLASS:" && row >> type && type == "ELEVATOR")
+        {
+            check(room >= 0, "Missing elevator sector");
+            motion = &motions[room];
+            motion->sector = room;
+            row >> motion->kind;
+        }
+        else if (command == "CLIENT:" && plate && row >> name) plate->clients.push_back(named(level,name));
+        else if (motion && command == "SPEED:") row >> motion->speed;
+        else if (motion && command == "STOP:")
+        {
+            float value;
+            check(bool(row >> value) && std::abs(value) < 1000, "Bad Gallery stop");
+            motion->stops.push_back(value);
+        }
+        else if (motion && command == "MESSAGE:" && row >> token >> name && name == "CRITTERS")
+            motion->advancesGate = true;
+        else if (motion && command == "SLAVE:" && row >> name) slave = named(level,name);
+    }
+    check(plates.size() == 12 && motions.size() == 38 && slave >= 0, "Incomplete Gallery script");
+    for (const auto& p : plates)
+    {
+        check(p.second.clients.size() == 3, "Incomplete plate");
+        for (int id : p.second.clients) check(motions.count(id), "Missing plate action");
+    }
+    for (const auto& m : motions)
+        check(m.second.stops.size() >= 2 && std::isfinite(m.second.speed), "Incomplete mover");
+}
+
+void Game::reset(const Camera& start)
+{
+    if (!level.mission.empty())
+    {
+        script=Mission{};
+        script.read(level,directory+"/story/");
+    }
+    eye = start;
+    sector = -1;
+    for (size_t i = 0; i < initial.size(); ++i)
+    {
+        auto& s = level.sectors[i];
+        s.floor = initial[i].floor;
+        s.ceiling = initial[i].ceiling;
+        s.ambient = initial[i].ambient;
+        if (TFE_Polygon::pointInsidePolygon(&s.shape,{eye.x,eye.z})) sector = int(i);
+    }
+    if (start.x == level.spawn.x && start.z == level.spawn.z) sector = level.start;
+    check(sector >= 0, "Start outside map");
+    for (auto& p : plates) p.second.elapsed = -1;
+    for (size_t i = 0; i < targets.size(); ++i)
+    {
+        targets[i].health = health[i];
+        auto& t = targets[i];
+        t.scored = t.sees = false;
+        t.position = t.home;
+        t.sector=t.homeSector;
+        t.flash = t.retreat = 0;
+        t.reaction = 1.15f+.22f*(i%4);
+        t.strafe = i%2 ? -1.f : 1.f;
+    }
+    for (auto& m : motions)
+    {
+        auto& s = level.sectors[m.first];
+        const auto& action = m.second;
+        if (action.kind == "MOVE_FLOOR") s.floor = action.stops.front();
+        if (action.kind == "MOVE_CEILING") s.ceiling = action.stops.front();
+    }
+    feet = level.sectors[sector].groundY(eye.x,eye.z);
+    body = height;
+    eye.y = feet + body - head;
+    vx = vz = vertical = cooldown = loading = feedback = clock = 0;
+    grounded = changed = true;
+    paused = finished = false;
+    effects = 0;
+    hits = opened = 0;
+    life = 100;
+    ticks = defeated = 0;
+    random = 17;
+    hurt = 0;
+    gun = -1;
+    for (auto& g : guns) { g.loaded = g.capacity; g.saved = g.ammo-g.capacity; }
+    stick={};
+    owned.fill(level.mission.empty());
+    owned[Fists]=true;
+    if (level.mission!="RANCH") owned[Pistol]=owned[LongRifle]=true;
+    select(owned[Pistol] ? Pistol : Fists);
+}
+
+void Game::animate()
+{
+    clock += tick;
+    if (!level.mission.empty()) return;
+    auto light = [&](int id, int value) {
+        auto& s = level.sectors[id];
+        changed |= s.ambient != value;
+        s.ambient = value;
+    };
+    const auto& cycle = motions.at(flicker).stops;
+    const int value = int(cycle[int(clock*10)%cycle.size()]);
+    light(flicker,value);
+    light(slave,value);
+    for (auto& pair : plates)
+    {
+        Plate& plate = pair.second;
+        if (plate.elapsed < 0 || plate.elapsed >= 2) continue;
+        plate.elapsed += tick;
+        for (int id : plate.clients)
+        {
+            auto& s = level.sectors[id];
+            const auto& m = motions.at(id);
+            if (m.kind == "CHANGE_LIGHT")
+            {
+                const size_t index = std::min(m.stops.size()-1, size_t(1+plate.elapsed*10));
+                light(id,int(m.stops[index]));
+                continue;
+            }
+            float& plane = m.kind == "MOVE_FLOOR" ? s.floor : s.ceiling;
+            if (plane != m.stops.back())
+            {
+                plane = approach(plane,m.stops.back(),m.speed*tick);
+                if (plane == m.stops.back() && m.kind == "MOVE_CEILING")
+                {
+                    if (m.advancesGate) ++opened;
+                    effects |= 1u<<Stop;
+                }
+                changed = true;
+            }
+        }
+    }
+    const auto& door = motions.at(gate);
+    auto& ceiling = level.sectors[gate].ceiling;
+    if (opened >= int(door.stops.size())-1 && ceiling < door.stops.back())
+    {
+        ceiling = approach(ceiling,door.stops.back(),door.speed*tick);
+        changed = true;
+    }
+}
+
+// A VADJOIN joins two sectors at the water surface. The camera chooses
+// which sector to render, while the hull can straddle the surface.
+float Game::bottom(const Sector& s,float x,float z) const
+{
+    const auto& lower=s.verticalLink>=0 && !(s.flags&128) ? level.sectors[s.verticalLink] : s;
+    return lower.groundY(x,z);
+}
+float Game::top(const Sector& s,float x,float z) const
+{
+    const auto& upper=s.verticalLink>=0 && (s.flags&128) ? level.sectors[s.verticalLink] : s;
+    return upper.roofY(x,z);
+}
+void Game::waterTransition()
+{
+    const auto& room=level.sectors[sector];
+    if (room.verticalLink<0) return;
+    if (room.flags&128 ? eye.y<room.roofY(eye.x,eye.z) : eye.y>=room.groundY(eye.x,eye.z)) return;
+    script.event(*this,sector,0,8);
+    sector=room.verticalLink;
+    script.event(*this,sector,0,4);
+}
+int Game::opening(const Wall& wall,float x,float y,float z) const
+{
+    for (int id:{wall.next,wall.alternate}) if (id>=0)
+    {
+        const auto& to=level.sectors[id];
+        if (y>to.groundY(x,z) && y<to.roofY(x,z)) return id;
+    }
+    return -1;
+}
+int Game::passage(const Sector& from,const Wall& wall,float size,float x,float z) const
+{
+    if (wall.flags&0x800) return -1;
+    int best=-1;
+    for (int id:{wall.next,wall.alternate}) if (id>=0)
+    {
+        const auto& to=level.sectors[id];
+        const float ground=bottom(to,x,z);
+        const float step=grounded ? stepHeight : from.verticalLink>=0 ? height : .01f;
+        if (ground>feet+step || std::min(top(from,x,z),top(to,x,z))<std::max(feet,ground)+size) continue;
+        if (eye.y>=to.groundY(x,z) && eye.y<to.roofY(x,z)) return id;
+        if (best<0) best=id;
+    }
+    return best;
+}
+
+void Game::move(float dx, float dz)
+{
+    const Point origin{eye.x,eye.z};
+    Point p{eye.x+dx,eye.z+dz};
+    // The hull can overlap both ends of a short doorway. Include adjacent
+    // walls reached through openings, without colliding with disconnected rooms.
+    for (int pass = 0; pass < 4; ++pass)
+    {
+        pending[0]=sector;
+        std::fill(seen.begin(),seen.end(),0);
+        seen[sector] = true;
+        bool pushed = false;
+        int n = 1;
+        for (int k = 0; k < n; ++k)
+        {
+            const auto& s = level.sectors[pending[k]];
+            for (size_t j = 0; j < s.walls.size(); ++j)
+            {
+                const auto& w = s.walls[j];
+                const Segment edge(s,j);
+                const Point d = p-edge.nearest(p);
+                const float squared = dot(d,d);
+                if (squared >= radius*radius) continue;
+                const int next=passage(s,w,body,p.x-d.x,p.z-d.z);
+                if (next>=0)
+                {
+                    if (!seen[next]) { pending[n++] = next; seen[next] = true; }
+                    continue;
+                }
+                if (squared < epsilon*epsilon) return;
+                const float distance = std::sqrt(squared);
+                const Point normal{d.x/distance,d.z/distance};
+                p.x += (radius-distance)*normal.x;
+                p.z += (radius-distance)*normal.z;
+                const float inward = std::min(0.f,dot({vx,vz},normal));
+                vx -= normal.x*inward;
+                vz -= normal.z*inward;
+                pushed = true;
+            }
+        }
+        if (!pushed) break;
+    }
+    const Point delta = p-origin;
+    const Sector& room = level.sectors[sector];
+    for (size_t j = 0; j < room.walls.size(); ++j)
+    {
+        const float t = Segment(room,j).exit(origin,delta);
+        if (t < 0 || t > 1) continue;
+        const auto& w = room.walls[j];
+        const int next=passage(room,w,body,origin.x+t*delta.x,origin.z+t*delta.z);
+        if (next<0) return;
+        const auto& adjacent = level.sectors[next];
+        const auto reverse=adjacent.walls[w.reverse(next)].id;
+        for (u32 id : {w.id,reverse})
+        {
+            auto trigger = plates.find(id);
+            if (trigger != plates.end() && trigger->second.elapsed < 0)
+            {
+                trigger->second.elapsed = 0;
+                effects |= (1u<<Switch) | (1u<<Lift);
+            }
+        }
+        script.event(*this,sector,0,8);
+        script.event(*this,sector,w.id,2);
+        script.event(*this,next,reverse,1);
+        sector = next;
+        script.event(*this,sector,0,4);
+        break;
+    }
+    eye.x = p.x;
+    eye.z = p.z;
+}
+
+void Game::select(int slot)
+{
+    if (slot < 0 || slot >= WeaponCount || !owned[slot] || gun == slot || life <= 0) return;
+    if (gun>=0) { guns[gun].loaded = rounds; guns[gun].saved = reserve; }
+    gun = slot;
+    loading = 0;
+    capacity = guns[gun].capacity;
+    rounds = guns[gun].loaded;
+    reserve = guns[gun].saved;
+}
+
+void Game::cycle(int direction)
+{
+    for (int i=1;i<WeaponCount;i++)
+    {
+        int slot=(gun+WeaponCount+direction*i)%WeaponCount;
+        if (owned[slot]) { select(slot); break; }
+    }
+}
+void Game::fire()
+{
+    if (gun==Dynamite && stick.room>=0) return;
+    const Effect sounds[]={Shot,Rifle,Shotgun,DoubleShot,SawShot,Throw,Jab,GatlingShot,Punch};
+    effects |= 1u<<sounds[gun];
+    if (gun!=Fists && gun!=Knife) --rounds;
+    const auto& g = guns[gun];
+    cooldown = g.delay;
+    if (gun==Dynamite)
+    {
+        const float a=eye.yaw*radians,p=(eye.pitch+throwPitch)*radians;
+        stick={sector,eye.x,eye.y,eye.z,throwSpeed*std::sin(a)*std::cos(p),throwSpeed*std::sin(p),
+               throwSpeed*std::cos(a)*std::cos(p),fuse};
+        return;
+    }
+    for (int i=0;i<g.pellets;++i)
+    {
+        const float angle = 6.283185f*i/g.pellets;
+        const float spread = i ? g.spread*.5f : 0;
+        pellet(eye.yaw+spread*std::cos(angle),eye.pitch+spread*std::sin(angle));
+    }
+}
+
+void Game::damage(Target& target,float amount)
+{
+    if (target.health<=0) return;
+    target.health-=amount;
+    playMovementSound(target.health>0 ? target.definition.hurt : target.definition.death,.58f);
+    target.retreat=.28f;
+    if (target.health<=0)
+    {
+        ++defeated;
+        if (target.dropIndex>=0)
+        {
+            auto& item=targets.at(target.dropIndex);
+            item.position=target.position;
+            item.sector=target.sector;
+            item.position.y=level.sectors[item.sector].groundY(item.position.x,item.position.z);
+            item.health=1;
+        }
+        if (target.definition.kind=="BOSS")
+        {
+            const auto& anim=target.definition.anim;
+            script.notify(anim.substr(0,anim.find('.'))+" DOWN");
+            if (anim!="TIMBLOOD.NWX" && anim!="MARY.NWX" && anim!="BILLMORG.NWX") finished=true;
+        }
+    }
+    feedback=.17f;
+    if (!target.scored) ++hits;
+    target.scored=true;
+}
+
+void Game::updateStick()
+{
+    auto& p=stick;
+    if (p.room<0) return;
+    const auto& s=level.sectors[p.room];
+    Point start{p.x,p.z}, step{p.dx*tick,p.dz*tick};
+    float nearest=1;
+    int wall=-1;
+    for (size_t j=0;j<s.walls.size();j++)
+    {
+        const float t=Segment(s,j).exit(start,step);
+        if (t>=0 && t<nearest) { nearest=t; wall=j; }
+    }
+    if (wall>=0)
+    {
+        const auto& w=s.walls[wall];
+        const int next=opening(w,p.x+nearest*step.x,p.y,p.z+nearest*step.z);
+        if (next>=0 && !(w.flags&0x800)) p.room=next;
+        else
+        {
+            const Segment line(s,wall);
+            Point tangent=line.b-line.a;
+            const float k=dot(tangent,{p.dx,p.dz})/std::max(.00001f,dot(tangent,tangent));
+            p.dx=(2*k*tangent.x-p.dx)*.4f;
+            p.dz=(2*k*tangent.z-p.dz)*.4f;
+            step={0,0};
+        }
+    }
+    p.x+=step.x; p.z+=step.z;
+    auto& dest=level.sectors[p.room];
+    p.dy+=dest.gravity*tick;
+    p.y+=p.dy*tick;
+    float floor=dest.groundY(p.x,p.z)+.4f,ceil=dest.roofY(p.x,p.z)-.4f;
+    if (p.y<floor || p.y>ceil)
+    {
+        p.y=std::max(floor,std::min(p.y,ceil));
+        p.dy*=-.35f; p.dx*=.7f; p.dz*=.7f;
+    }
+    p.fuse-=tick;
+    if (p.fuse>0) return;
+    effects|=1u<<Blast;
+    auto power=[&](Camera pos){
+        float dist=std::hypot(std::hypot(pos.x-p.x,pos.z-p.z),pos.y-p.y);
+        return blastDamage*std::max(0.f,1-dist/blastRange);
+    };
+    for (auto& t:targets)
+        if (!t.scenery && t.health>0 && power(t.position)>0) damage(t,power(t.position));
+    life=std::max(0,life-int(power(eye)*10));
+    for (size_t j=0;j<dest.walls.size();j++)
+    {
+        Point d=Segment(dest,j).nearest({p.x,p.z})-Point{p.x,p.z};
+        if (dot(d,d)>wallRange*wallRange) continue;
+        const auto& w=dest.walls[j];
+        script.event(*this,p.room,w.id,64|4096);
+        if (w.next>=0) script.event(*this,w.next,0,64|4096);
+    }
+    p.room=-1;
+}
+void Game::pellet(float yaw, float pitch)
+{
+    const float a = yaw*radians, slope = std::tan(pitch*radians);
+    const auto& g = guns[gun];
+    const Point origin{eye.x,eye.z}, direction{std::sin(a),std::cos(a)};
+    float near = 0, far = g.range*std::cos(pitch*radians);
+    int room = sector;
+    for (size_t hop = 0; hop < level.sectors.size(); ++hop)
+    {
+        const Sector& s = level.sectors[room];
+        const Wall* exit = nullptr;
+        float limit = far;
+        for (size_t i = 0; i < s.walls.size(); ++i)
+        {
+            const float distance = Segment(s,i).exit(origin,direction);
+            if (distance >= near && distance < limit)
+            {
+                limit = distance;
+                exit = &s.walls[i];
+            }
+        }
+        Target* struck = nullptr;
+        float closest = limit;
+        for (auto& target : targets)
+        {
+            if (target.scenery || target.health <= 0 || target.sector != room) continue;
+            const auto& pos = target.position;
+            const Point offset{pos.x-eye.x,pos.z-eye.z};
+            const float distance = dot(direction,offset);
+            if (distance < near || distance >= closest) continue;
+            const auto& art = target.pose();
+            const int x = int(std::floor(-cross(direction,offset)*16))-art.pivotX;
+            const int y = int(std::floor((pos.y-eye.y-slope*distance)*16))-art.pivotY;
+            if (x < 0 || x >= art.width || y < 0 || y >= art.height || !art.pixels[y*art.width+x]) continue;
+            closest = distance;
+            struck = &target;
+        }
+        if (struck)
+        {
+            damage(*struck,g.damage);
+            return;
+        }
+        if (!exit) return;
+        const float y=eye.y+slope*limit;
+        const float x=eye.x+direction.x*limit,z=eye.z+direction.z*limit;
+        const int next=opening(*exit,x,y,z);
+        script.event(*this,room,exit->id,256);
+        // Closed switches still receive a shot on their far side.
+        const int other=next>=0 ? next : exit->next;
+        if (other>=0)
+            script.event(*this,other,level.sectors[other].walls[exit->reverse(other)].id,512);
+        if (next<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z)) return;
+        near=limit+epsilon;
+        room=next;
+    }
+}
+
+void Game::step(const Input& input)
+{
+    if (paused || finished || life<=0) return;
+    hurt = std::max(0.f,hurt-tick);
+    ++ticks;
+    updateStick();
+    think();
+    if (life<=0) return;
+    if (!level.mission.empty()) script.step(*this,input.use);
+    if (input.use && level.mission.empty())
+    {
+        for (const Target& t : targets)
+        {
+            if (t.scenery && sector == t.sector &&
+                std::hypot(t.position.x-eye.x,t.position.z-eye.z) <= horseRadius+radius)
+            {
+                finished = true;
+                return;
+            }
+        }
+    }
+    animate();
+    eye.yaw = std::fmod(eye.yaw+input.turn*turnRate*tick,360.f);
+    eye.pitch = std::max(-85.f,std::min(85.f,eye.pitch+input.look*pitchRate*tick));
+    const auto& room = level.sectors[sector];
+    const bool wet=room.verticalLink>=0 && ((room.flags&128) || feet<=room.groundY(eye.x,eye.z)+.01f);
+    const float wanted = wet ? height*.45f : input.crouch ? height/divisor : height;
+    float ceiling = top(room,eye.x,eye.z);
+    for (size_t i = 0; i < room.walls.size(); ++i)
+    {
+        const auto& w = room.walls[i];
+        if (w.next < 0 || (w.flags & 0x800)) continue;
+        const Point p{eye.x,eye.z};
+        const Point delta = p-Segment(room,i).nearest(p);
+        if (dot(delta,delta) < radius*radius-.001f)
+        {
+            const int next=passage(room,w,body,p.x,p.z);
+            if (next>=0) ceiling=std::min(ceiling,top(level.sectors[next],p.x,p.z));
+        }
+    }
+    body = approach(body,std::min(ceiling-feet,wanted),tick*30);
+    if (!wet && input.jump && grounded && !input.crouch)
+    {
+        effects |= 1u<<Jump;
+        vertical = jumpSpeed;
+        grounded = false;
+    }
+    const float a = eye.yaw*radians;
+    const float pace = speed*(wet ? .4f : input.crouch ? .24f : input.run ? 1.f : .55f);
+    const float scale = pace/std::max(1.f,std::hypot(input.forward,input.right));
+    const float goalX = scale*(std::sin(a)*input.forward+std::cos(a)*input.right);
+    const float goalZ = scale*(std::cos(a)*input.forward-std::sin(a)*input.right);
+    const float force = ((input.forward || input.right) ? accel : brake)*(grounded || wet ? 1 : airControl);
+    const float d = std::hypot(goalX-vx,goalZ-vz);
+    const float fraction = d > 0 ? std::min(force*tick/d,1.f) : 0;
+    vx += (goalX-vx)*fraction;
+    vz += (goalZ-vz)*fraction;
+    const bool current=grounded || !(room.flags&64);
+    move((vx+(current ? room.flowX : 0))*tick,(vz+(current ? room.flowZ : 0))*tick);
+
+    const auto& dest = level.sectors[sector];
+    if (wet && dest.verticalLink>=0)
+    {
+        const float surface=dest.flags&128 ? dest.roofY(eye.x,eye.z) : dest.groundY(eye.x,eye.z);
+        const float rise=std::max(-8.f,std::min(8.f,5*(surface+.65f-eye.y)));
+        vertical=approach(vertical,input.crouch ? -9.f : input.jump ? 12.f : rise,70*tick);
+    }
+    else vertical+=dest.gravity*tick;
+    feet += (vertical+(current ? room.flowY : 0))*tick;
+    const float roof=std::min(ceiling,top(dest,eye.x,eye.z));
+    const float ground=bottom(dest,eye.x,eye.z);
+    if (feet+body>roof) { feet=roof-body; vertical=0; }
+    grounded = feet <= ground+(grounded && vertical<=0 ? .4f : epsilon);
+    if (grounded)
+    {
+        if (vertical < -9) effects |= 1u<<Land;
+        feet = ground;
+        vertical = 0;
+    }
+    eye.y = feet+body-head;
+    waterTransition();
+    if (ticks%120==0 && !level.mission.empty())
+    {
+        const u32 hazard=((dest.flags>>18)&7) | (grounded ? (dest.flags>>21)&7 : 0);
+        if (hazard)
+        {
+            life=std::max(0,life-(hazard&4 ? 20 : hazard&2 ? 10 : 5));
+            hurt=.27f;
+        }
+    }
+    feedback = std::max(0.f,feedback-tick);
+    cooldown = std::max(0.f,cooldown-tick);
+    if (gun==Dynamite && !rounds && !loading && reserve) { ++rounds; --reserve; }
+    if (input.fire && rounds > 0) loading = 0;
+    if (loading > 0)
+    {
+        loading = std::max(0.f,loading-tick);
+        if (!loading)
+        {
+            effects |= 1u<<(gun==0 ? Reload : gun==1 ? Cartridge : Shell);
+            int count=gun==Gatling ? std::min(capacity-rounds,reserve) : 1;
+            rounds+=count;
+            reserve-=count;
+            if (rounds < capacity && reserve > 0) loading = gun==2 ? .6f : .3f;
+        }
+    }
+    if (!cooldown && !loading)
+    {
+        if (input.reload && rounds < capacity && reserve) loading = gun==2 ? .6f : .3f;
+        else if (input.fire && rounds > 0) fire();
+        else if (input.fire) { effects |= 1u<<Empty; cooldown = .4f; }
+    }
+}
+}
+
+namespace TFE_Outlaws
+{
+void Game::test()
+{
+    auto advance = [&](Input in, int ticks) {
+        while (ticks-- > 0) step(in);
+    };
+    Input forward, idle, jump, crouch, shoot, load;
+    forward.forward = 1;
+    jump.jump = true;
+    crouch.crouch = true;
+    shoot.fire = true;
+    load.reload = true;
+    reset(level.spawn);
+    check(sector == level.start, "Incorrect start sector");
+    const float start = eye.y;
+    step(jump);
+    advance(idle,40);
+    check(eye.y > start+2, "Jump failed");
+    advance(idle,60);
+    check(grounded && eye.y == start, "Landing failed");
+    advance(crouch,25);
+    check(eye.y < start-2, "Crouch failed");
+    advance(idle,25);
+    check(eye.y == start, "Stand failed");
+    advance(forward,360);
+    check(sector == level.start && eye.z < -16 && eye.z > -22, "Canyon wall collision failed");
+    reset({-461,0,-22,0,0});
+    advance(forward,120);
+    check(eye.z > -10 && sector == 70, "Doorway traversal failed");
+    // Continuous route through the entrance, maze, black corridors and center
+    // shooting lane. Only movement inputs change between successive waypoints.
+    reset(level.spawn);
+    auto walkTo = [&](float x, float z) {
+        for (int i = 0; i < 1600; ++i)
+        {
+            const float dx = x-eye.x, dz = z-eye.z;
+            const float distance = std::hypot(dx,dz);
+            if (distance < .05f) return;
+            eye.yaw = std::atan2(dx,dz)/radians;
+            Input walk;
+            walk.forward = std::min(distance*.6f,1.f);
+            step(walk);
+        }
+        throw std::runtime_error("Blocked walk at sector " + std::to_string(sector) +
+                                 " near " + std::to_string(eye.x) + ", " + std::to_string(eye.z));
+    };
+    walkTo(-461,-31);
+    walkTo(-461,12);
+    walkTo(-492,12);
+    walkTo(-492,38);
+    walkTo(-464,38);
+    walkTo(-464,61);
+    walkTo(-451,61);
+    walkTo(-451,77);
+    walkTo(-474,77);
+    walkTo(-476,96);
+    walkTo(-476,116.5f);
+    walkTo(-489.5f,116.5f);
+    walkTo(-489.5f,139.5f);
+    walkTo(-468,139.5f);
+    walkTo(-468,264);
+    eye.yaw = 0;
+    check(sector == named(level,"BGY456T"), "Failed to reach center range from spawn");
+    std::puts("Gallery route: spawn to center range passed");
+    step(shoot);
+    check(rounds == capacity-1 && feedback == 0, "Closed shutter failed");
+    advance(forward,160);
+    advance(idle,120);
+    check(sector == named(level,"BGY5T") && eye.z <= 274.501f && eye.z >= 274.49f,
+          "Grate did not stop movement at the player radius");
+    check(opened == 1 && level.sectors[named(level,"BGY5D")].ceiling == 15 &&
+          level.sectors[named(level,"BGY5")].ambient == 31, "Plate did not open the lane");
+    step(shoot);
+    check(feedback > 0 && hits == 1 && (effects & (1u<<Shot)), "First shot missed BGY5");
+    advance(idle,55);
+    step(shoot);
+    const int center = named(level,"BGY5");
+    check(hits == 1 && std::any_of(targets.begin(),targets.end(),[&](const Target& t) {
+        return t.sector == center && t.health <= 0;
+    }), "Second shot failed to clear BGY5");
+    advance(idle,55);
+    const int total = rounds+reserve;
+    step(load);
+    advance(idle,150);
+    check(rounds == capacity && rounds+reserve == total && loading == 0, "Reload accounting failed");
+    paused = true;
+    const Camera before = eye;
+    advance(forward,60);
+    check(eye.z == before.z && rounds == capacity, "Pause failed");
+    reset(level.spawn);
+    check(!hits && !opened && !paused && level.sectors[gate].ceiling < 0, "Reset failed");
+    // Approach every named trigger from the authored side of its line.
+    int count = 0;
+    for (size_t i = 0; i < level.sectors.size(); ++i)
+    {
+        const auto& s = level.sectors[i];
+        for (size_t j = 0; j < s.walls.size(); ++j)
+        {
+            auto plate = plates.find(s.walls[j].id);
+            if (plate == plates.end()) continue;
+            const Segment line(s,j);
+            Point d = line.b-line.a;
+            const float length = std::hypot(d.x,d.z);
+            const float x = -d.z/length, z = d.x/length;
+            sector = int(i);
+            eye = {(line.a.x+line.b.x)*.5f-4*x,0,(line.a.z+line.b.z)*.5f-4*z,std::atan2(x,z)/radians,0};
+            vx = vz = vertical = 0;
+            feet = s.floor;
+            advance(forward,47);
+            advance(idle,210);
+            check(plate->second.elapsed > 1 && sector == s.walls[j].next,
+                  "Lane trigger failed in " + s.name);
+            for (int id : plate->second.clients)
+            {
+                const auto& m = motions.at(id);
+                const Sector& client = level.sectors[id];
+                const float end = m.kind == "MOVE_FLOOR" ? client.floor :
+                                  m.kind == "MOVE_CEILING" ? client.ceiling : float(client.ambient);
+                check(end == m.stops.back(), "Incorrect final state in " + client.name);
+            }
+            ++count;
+        }
+    }
+    check(count == 12 && opened == 9 && level.sectors[gate].ceiling == 16,
+          "Bonus passage did not open after the main lanes");
+    reset(level.spawn);
+    Input use;
+    use.use = true;
+    step(use);
+    check(!finished, "Exit triggered from too far away");
+    Input left;
+    left.right = -1;
+    advance(left,50);
+    step(use);
+    check(finished, "Horse exit failed");
+    reset(level.spawn);
+    std::puts("Gallery scripts: 12 plates, 36 actions and bonus gate passed");
+    std::puts("Gallery gameplay: movement, doorway, plate, grate, shooting, reload and reset passed");
+}
+}
+
+namespace TFE_Outlaws
+{
+// Trace from the player through the same horizontal portals used by shots.
+// The shooter must have an unobstructed line to the player's current eye.
+bool Game::sight(const Target& enemy) const
+{
+    const Point origin{eye.x,eye.z};
+    const Point ray{enemy.position.x-eye.x,enemy.position.z-eye.z};
+    int room = sector;
+    float start = 0;
+    for (size_t hop=0; hop<level.sectors.size(); ++hop)
+    {
+        float limit = 1;
+        const Wall* gate = nullptr;
+        const auto& s = level.sectors[room];
+        for (size_t j=0;j<s.walls.size();++j)
+        {
+            const float t = Segment(s,j).exit(origin,ray);
+            if (t >= start && t < limit) { limit = t; gate = &s.walls[j]; }
+        }
+        if (!gate) return room==enemy.sector;
+        const float y = eye.y+(enemy.position.y+4.25f-eye.y)*limit;
+        const float x=eye.x+ray.x*limit,z=eye.z+ray.z*limit;
+        room=opening(*gate,x,y,z);
+        if (room<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z)) return false;
+        start = limit+.00001f;
+    }
+    return false;
+}
+
+namespace
+{
+int walkRoom(const Level& map,const Target& actor,Point dest)
+{
+    const auto& from=map.sectors[actor.sector];
+    const Point origin{actor.position.x,actor.position.z};
+    const float ground=from.groundY(origin.x,origin.z);
+    const auto crossing=[&](const Wall& w,Point p) {
+        if (!(w.flags&0x800)) for (int id:{w.next,w.alternate}) if (id>=0)
+        {
+            const auto& room=map.sectors[id];
+            const float floor=room.groundY(p.x,p.z);
+            if (!(room.flags&128) && std::abs(floor-ground)<=2.5f &&
+                std::min(room.roofY(p.x,p.z),from.roofY(p.x,p.z))>=std::max(floor,ground)+5.5f)
+                return id;
+        }
+        return -1;
+    };
+    int id=actor.sector;
+    if (!TFE_Polygon::pointInsidePolygon(&from.shape,{dest.x,dest.z}))
+    {
+        id=-1;
+        for (size_t i=0;i<from.walls.size();i++)
+        {
+            const float t=Segment(from,i).exit(origin,dest-origin);
+            if (t>=0 && t<=1) { id=crossing(from.walls[i],dest); break; }
+        }
+        if (id<0 || !TFE_Polygon::pointInsidePolygon(&map.sectors[id].shape,{dest.x,dest.z})) return -1;
+    }
+    const auto& s=map.sectors[id];
+    for (size_t i=0;i<s.walls.size();++i)
+    {
+        const Point near=Segment(s,i).nearest(dest);
+        const Point v=dest-near;
+        if (dot(v,v)<1.21f && crossing(s.walls[i],near)<0) return -1;
+    }
+    return id;
+}
+}
+
+void Game::think()
+{
+    // Refresh perception and steering at 15 Hz. Recheck cover at shot time.
+    for (auto& t : targets)
+    {
+        if (t.health <= 0 || t.attack.pixels.empty()) continue;
+        t.flash = std::max(0.f,t.flash-tick);
+        t.retreat = std::max(0.f,t.retreat-tick);
+        if (ticks%8) continue;
+        constexpr float dt = 8*tick;
+        const float dx = eye.x-t.position.x, dz = eye.z-t.position.z;
+        const float dist = std::hypot(dx,dz);
+        t.sees = dist>epsilon && dist<105 && sight(t);
+        if (!t.sees)
+        {
+            t.reaction = std::max(.65f,t.reaction);
+            continue;
+        }
+        t.position.yaw = std::atan2(dx,dz)/radians;
+        if (!level.mission.empty())
+        {
+            const float approach = t.retreat>0 || dist<10 ? -4 : dist>28 ? 5 : 0;
+            const float lateral = t.strafe*(t.retreat>0 ? 6 : 2);
+            const Point dest{t.position.x+(dx*approach-dz*lateral)*dt/dist,
+                             t.position.z+(dz*approach+dx*lateral)*dt/dist};
+            const int next=walkRoom(level,t,dest);
+            bool free=next>=0;
+            if (free) for (const auto& other:targets)
+            {
+                if (&other==&t || other.health<=0 || other.sector!=next || other.definition.kind=="PICKUP") continue;
+                const float x=other.position.x-dest.x,z=other.position.z-dest.z;
+                if (x*x+z*z<9) { free=false; break; }
+            }
+            if (free)
+            {
+                const auto old = t.position;
+                const int oldRoom=t.sector;
+                t.sector=next;
+                t.position.x=dest.x;
+                t.position.z=dest.z;
+                t.position.y=level.sectors[next].groundY(dest.x,dest.z);
+                if (!sight(t)) { t.position=old; t.sector=oldRoom; free=false; }
+            }
+            if (!free || (ticks%240)==0) t.strafe = -t.strafe;
+        }
+        if (t.retreat>0) continue;
+        t.reaction -= dt;
+        if (t.reaction>0) continue;
+        t.flash = .21f;
+        if (!playMovementSound(t.definition.shot,.56f)) effects |= 1u<<Shot;
+        random = 1664525u*random+1013904223u;
+        t.reaction = t.definition.delay>0 ? t.definition.delay :
+            2.9f-.12f*std::min(t.aggression,8.f)+float(random%45)/50;
+        const int accuracy = int(82-dist*.4f-(std::hypot(vx,vz)>8 ? 25 : 0)-(body<height ? 15 : 0));
+        if (int((random>>16)%100)<accuracy)
+        {
+            life = std::max(0,life-(level.mission.empty() ? 6 : std::max(1,int(t.definition.damage*4))));
+            hurt = .27f;
+            if (!life) { effects |= 1u<<Death; return; }
+        }
+        else effects |= 1u<<Miss;
+    }
+}
+}
+
+namespace TFE_Outlaws
+{
+void Game::combatTest()
+{
+    auto idle = [&](int n) { while (n-- > 0) step({}); };
+    if (level.mission.empty())
+    {
+        reset({-468,0,264,0,0});
+        idle(700);
+        check(life==100,"Incoming fire through closed shutter");
+        select(1);
+        Input fire;
+        fire.fire = true;
+        step(fire);
+        check(rounds==11 && !hits,"Rifle fired through cover");
+        select(2);
+        idle(90);
+        step(fire);
+        check(!rounds && !hits,"Shotgun capacity or cover");
+        Input reload;
+        reload.reload = true;
+        idle(105);
+        step(reload);
+        idle(90);
+        check(rounds==1 && reserve==8,"Shotgun reload");
+        select(1);
+        check(rounds==11,"Lost rifle state");
+        Input walk;
+        walk.forward=1;
+        for (int i=0;i<100;++i) step(walk);
+        idle(600);
+        check(life<100 && life>0,"No return fire in open lane");
+        idle(18000);
+        check(!life,"Player death failed");
+        reset(level.spawn);
+        check(life==100 && gun==0 && !defeated,"Respawn failed");
+        std::puts("Combat: cover, return fire, damage, death, respawn and weapon inventory passed");
+        return;
+    }
+}
+}
+
+namespace TFE_Outlaws
+{
+void Game::storyTest()
+{
+    for (const auto& a:script.actions)
+    {
+        check(a.sector>=0,"Unbound sector "+a.name);
+        if (!a.line) continue;
+        const auto& walls=level.sectors[a.sector].walls;
+        check(std::any_of(walls.begin(),walls.end(),[&](const Wall& w){return w.id==a.line;}),
+              "Unbound wall "+a.name+" "+std::to_string(a.line));
+    }
+    if (level.mission=="HIDEOUT")
+    {
+        const int room=script.names.at("MHBRASS");
+        script.event(*this,room,0,32);
+        check(script.message==script.messages.at(801),"No locked-door feedback");
+        const auto& vertices=script.movers.at(room);
+        check(!vertices.empty(),"Missing brass door vertices");
+        auto key=std::find_if(targets.begin(),targets.end(),[](const Target& t){return t.health>0 && t.definition.use==101;});
+        check(key!=targets.end(),"Missing brass key");
+        sector=key->sector;
+        eye=key->position;
+        eye.y+=4;
+        script.step(*this,false);
+        check(script.inventory[101] && key->health==0,"Brass key not collected");
+        script.event(*this,room,0,32);
+        for (int i=0;i<190;i++) script.step(*this,false);
+        bool rotated=false;
+        for (auto v:vertices)
+        {
+            auto p=level.sectors[v.sector].shape.vtx[v.index];
+            rotated|=std::hypot(p.x-v.base.x,p.z-v.base.z)>1;
+        }
+        check(rotated,"Brass door did not rotate");
+        const int window=script.names.at("AWINTRIG");
+        script.event(*this,window,0x31815,32);
+        for (int i=0;i<60;i++) script.step(*this,false);
+        bool reached=false;
+        for (const auto& a:script.actions) if (a.name=="AWINDOW" && a.current==1) reached=true;
+        check(reached,"One-shot window failed");
+        for (int i=0;i<180;i++) script.step(*this,false);
+        for (const auto& a:script.actions)
+        {
+            if (a.name=="AWINDOW") check(a.current==2,"Window did not finish its timed stop");
+            if (a.name=="AWINTRIG") check(!a.enabled,"One-shot trigger still enabled");
+        }
+        std::puts("Hideout: lock denial, pickup, brass door rotation and window signal passed");
+    }
+    for (auto& carrier:targets)
+    {
+        if (carrier.dropIndex<0) continue;
+        auto& item=targets[carrier.dropIndex];
+        if (item.definition.use<100 || item.definition.use>102) continue;
+        check(item.health==0,"Drop present before enemy death");
+        damage(carrier,carrier.health);
+        check(item.health>0 && item.sector==carrier.sector,"Key drop missing");
+        sector=item.sector;
+        eye=item.position;
+        eye.y+=4;
+        script.step(*this,false);
+        check(!item.health && script.inventory[item.definition.use],"Enemy key not collected");
+    }
+    const int originalSector=sector;
+    const Camera originalEye=eye;
+    for (size_t i=0;i<level.sectors.size();++i)
+    {
+        const auto& air=level.sectors[i];
+        if (air.verticalLink<0 || (air.flags&128)) continue;
+        sector=int(i);
+        eye.x=air.shape.vtx[0].x;
+        eye.z=air.shape.vtx[0].z;
+        eye.y=air.groundY(eye.x,eye.z)-.1f;
+        waterTransition();
+        check(sector==air.verticalLink,"Dive failed");
+        eye.y=air.groundY(eye.x,eye.z)+.1f;
+        waterTransition();
+        check(sector==int(i),"Resurface failed");
+    }
+    eye=originalEye;
+    sector=originalSector;
+    auto wait=[&](int ticks) { while (ticks-->0) script.step(*this,false); };
+    auto action=[&](const std::string& name) -> const Mission::Action& {
+        for (const auto& a:script.actions) if (a.name==name && !a.trigger) return a;
+        throw std::runtime_error("Missing controller "+name);
+    };
+    if (level.mission=="TOWN")
+    {
+        const int guestbook=script.names.at("GUESTBOOK");
+        const int coffin=script.names.at("COFFIN2");
+        const float initial=level.sectors[coffin].floor;
+        script.event(*this,guestbook,0,32);
+        check(!action("COFFIN1").active,"Guestbook accepted without ink");
+        script.inventory[109]=1;
+        script.event(*this,guestbook,0,32);
+        wait(130);
+        check(action("COFFIN1").current==1 && level.sectors[coffin].floor<initial-7,
+              "Guestbook failed to lower linked coffins");
+        const int dig=script.names.at("DIG_ME");
+        script.inventory[110]=1;
+        script.event(*this,dig,0,16);
+        wait(5);
+        check(action("DIG_ME").current==1,"Shovel failed");
+    }
+    if (level.mission=="MILL")
+    {
+        const int gear=script.names.at("GEAR");
+        script.inventory[112]=1;
+        script.event(*this,gear,0x1aed8,32);
+        wait(24);
+        script.event(*this,gear,0x1aed8,32);
+        wait(24);
+        check(action("GRDUMMY").current==1 && !script.inventory[112],"Gear reused");
+        script.inventory[112]=2;
+        for (int i=0;i<2;++i)
+        {
+            script.event(*this,gear,0x1aed8,32);
+            wait(24);
+        }
+        wait(100);
+        check(action("WPGATE2").current==1 && !script.inventory[112],"Three gears failed to lift gate");
+    }
+    if (level.mission=="CLIFF")
+    {
+        const int keycode=script.names.at("KEYCODE");
+        for (int i=0;i<3;i++)
+        {
+            script.inventory[103+2*i]=1;
+            script.event(*this,keycode,0x8e65+i,32);
+            wait(8);
+            if (i<2) check(!action("KEYDOOR").active,"Incomplete keycode opened door");
+        }
+        wait(420);
+        check(action("KEYDOOR").current==1,"Three keycode triggers did not open Cliff door");
+    }
+    if (level.mission=="TRAIN")
+    {
+        script.event(*this,script.names.at("LOADED03"),0,32);
+        for (int i=0;i<120;i++) script.step(*this,false);
+        int pair=0;
+        for (const auto& a:script.actions)
+            if ((a.name=="LOADED03" || a.name=="LOADED04") && !a.trigger && a.current==1) pair++;
+        check(pair==2,"Train paired door trigger failed");
+        const int exit=script.names.at("LAST_DOOR");
+        script.event(*this,exit,0,4);
+        check(!finished,"Train ended on entering LAST_DOOR");
+        script.event(*this,exit,0,32);
+        check(finished,"Train END_LEVEL failed");
+        std::puts("Train: LAST_DOOR use delivered END_LEVEL");
+    }
+    else
+    {
+        for (auto& t:targets)
+            if (t.definition.kind=="BOSS" && t.health>0)
+            {
+                damage(t,t.health);
+                if (finished) break;
+            }
+        check(finished,"Missing mission target in "+level.mission);
+    }
+}
+}

@@ -21,6 +21,13 @@ struct Profile {
     }
 };
 constexpr Profile profiles[] = {
+#ifdef TFE_OUTLAWS
+    {"OLSHOT", -4, 1, 13, 1, {1,.78f,.36f}, {1,.35f,.08f}},
+    {"CAMFIRE1.NWX", -1, 1, 14, .9f, {1,.72f,.28f}, {1,.28f,.06f}},
+    {"CAMFIRE2.NWX", -1, 1, 14, .9f, {1,.72f,.28f}, {1,.28f,.06f}},
+    {"FIRE02.NWX", -1, 1, 10, .8f, {1,.71f,.27f}, {1,.25f,.04f}},
+    {"HANGLAMP.NWX", 1, 1, 15, .85f, {1,.84f,.56f}, {1,.48f,.14f}},
+#else
     {"IENERGY.FME", -2.0f, 0.0f, 5.0f, 1.0f, {0.25f,0.25f,1.0f}, {0.25f,0.25f,1.0f}},
     {"IKEYR.FME", -2.0f, 0.0f, 5.0f, 1.0f, {1.0f,0.0f,0.0f}, {1.0f,0.0f,0.0f}},
     {"IKEYY.FME", -2.0f, 0.0f, 5.0f, 1.0f, {1.0f,1.0f,0.0f}, {1.0f,1.0f,0.0f}},
@@ -62,6 +69,7 @@ constexpr Profile profiles[] = {
     {"MISSEXP.WAX", 0,2,20,1, {1,.8f,.3f}, {1,.15f,0}, Source::Explosion},
     {"MORTEXP.WAX", 0,2,18,1, {1,.8f,.3f}, {1,.15f,0}, Source::Explosion},
     {"PLASEXP.WAX", 0,1,14,1, {.6f,.8f,1}, {.2f,.3f,1}, Source::Explosion},
+#endif
 };
 constexpr int profileCount=sizeof(profiles)/sizeof(Profile);
 constexpr int tile=32, columns=8, side=columns*tile;
