@@ -33,9 +33,13 @@ constexpr int alternateMode(int mode) {
 constexpr int canvasWidth(int height) { return height * 4 / 3; }
 constexpr int margin(int width, int height) { return (width - canvasWidth(height)) / 2; }
 constexpr float projectionScale(int width, int height) { return float(canvasWidth(height)) / width; }
-// Choose only whole copies of the original 320x200 canvas.
 constexpr int maxHudScale(int w, int h) {
+#ifdef TFE_OUTLAWS
+    // The full-width Outlaws bar is 640 pixels, twice the DF art width.
+    return w>=1280 && h>=720 ? 2 : 1;
+#else
     return w >= 960 && h >= 600 ? 3 : w >= 640 && h >= 400 ? 2 : 1;
+#endif
 }
 constexpr int hudScale(int request, int w, int h) {
     return request < 1 ? 1 : request > maxHudScale(w,h) ? maxHudScale(w,h) : request;

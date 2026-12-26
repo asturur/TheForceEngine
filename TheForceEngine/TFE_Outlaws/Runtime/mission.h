@@ -29,8 +29,10 @@ struct Mission
     std::map<int,int> inventory;
     std::map<int,std::string> messages;
     bool usingDoor=false;
-    std::string message,movie;
-    float timeout=0;
+    struct Notice { std::string text; float remaining; };
+    std::vector<Notice> notices;
+    std::string movie;
+    void ageMessages(float seconds);
     void read(Level& level,const std::string& path);
     void event(Game& game,int sector,u32 line,int mask);
     void step(Game& game,bool use);

@@ -194,7 +194,12 @@ void evictTexture(Texture& t) {
 
 void bindMaterial(const Material& m, const uint32_t* palette) {
     const bool screen = m.layout == Layout::Weapon || m.layout == Layout::Hud || m.layout == Layout::Glyph;
+#ifdef TFE_OUTLAWS
+    // Outlaws uses row-major indexed art for both panels and LAF text.
+    const bool hud = m.layout == Layout::Hud || m.layout == Layout::Glyph;
+#else
     const bool hud = m.layout == Layout::Hud;
+#endif
     const int w = screen ? padded(m.w) : m.w;
     const int h = screen ? padded(m.h) : m.h;
     const int n = w*h;
@@ -464,25 +469,22 @@ static bool bitmap(const Material& m, const TFE_Jedi::DrawRect* clip, int x, int
     if (!active || cpuModel || display != worldFrame || !clip || !m.image || m.w < 1 || m.h < 1 ||
         m.w > 1024 || m.h > 1024 || sx <= 0 || sy <= 0) return false;
 #ifdef TFE_GPU_3D
+#ifndef TFE_OUTLAWS
     if (m.layout == Layout::Hud || m.layout == Layout::Glyph) {
         // TFE passes positions in the doubled 640x400 virtual canvas.
         // Its status animation starts at native y=160 plus a one-row inset.
         const bool panel = m.layout == Layout::Hud;
         // A negative left edge denotes the right panel. Y is relative
         // to the bottom of the window, including the slide animation.
-#ifdef TFE_OUTLAWS
-        const float l=panel ? x : x/2;
-        const float t=panel ? y-m.h : y/2;
-#else
         const float l = panel ? (x < 320 ? 0 : -m.w) : x/2;
         const float t = panel ? y/2 - 161 - m.h : y/2;
-#endif
         const float r = l + m.w, b = t + m.h;
         const float u = float(m.w)/padded(m.w), v = float(m.h)/padded(m.h);
         quad(m,{l,t,0,0},{r,t,u,0},{r,b,u,v},{l,b,0,v});
         ++screenQuads;
         return true;
     }
+#endif
 #endif
     // Fonts scale the full cell. Weapons and panels scale the distance
     // between the first and last texel centers.

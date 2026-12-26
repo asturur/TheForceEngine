@@ -19,6 +19,9 @@ struct RWallSegmentFloat;
 namespace PinedraGpu {
 #ifdef TFE_GPU_3D
 bool drawingWorld();
+#ifdef TFE_OUTLAWS
+void setOutlawsSight(bool active);
+#endif
 void invalidateLightGeometry(bool boundsChanged);
 void registerLightAsset(const void* asset, const char* name);
 void releaseLightAsset(const void* asset);

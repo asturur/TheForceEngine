@@ -110,5 +110,6 @@ void Game::serialize(Stream& stream,bool write)
         if (!write && count) script.inventory[id]=count;
     }
     ar.match(0x454e4421);
+    if (!write) { hud={}; bagOpen=false; }
 }
 }

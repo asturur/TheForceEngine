@@ -63,7 +63,7 @@ void Mission::read(Level& level,const std::string& assets)
     {
         const auto first=line.find('"'),last=line.rfind('"');
         const int id=std::atoi(line.c_str());
-        if (id>=800 && id<900 && first<last) messages[id]=line.substr(first+1,last-first-1);
+        if (id>=100 && id<900 && first<last) messages[id]=line.substr(first+1,last-first-1);
     }
     std::ifstream file(scriptFile);
     if (!file) throw std::runtime_error("Missing "+scriptFile);
@@ -195,8 +195,14 @@ void Mission::read(Level& level,const std::string& assets)
 }
 void Mission::notify(const std::string& text)
 {
-    message=text;
-    timeout=2;
+    if (text.empty()) return;
+    if (notices.size()==10) notices.erase(notices.begin());
+    notices.push_back({text,3.f});
+}
+void Mission::ageMessages(float seconds)
+{
+    for (auto& line:notices) line.remaining-=seconds;
+    while (!notices.empty() && notices.front().remaining<=0) notices.erase(notices.begin());
 }
 void Mission::dispatch(Game& g,const Signal& s,int depth)
 {
@@ -361,7 +367,6 @@ void Mission::apply(Game& g,Action& a,float delta)
 void Mission::step(Game& g,bool use)
 {
     for (auto& anim:g.level.animations) anim.update();
-    if (timeout>0) timeout-=Game::tick;
     for (auto& t:g.targets)
     {
         if (t.sector!=g.sector || t.health<=0 || t.definition.kind!="PICKUP") continue;
@@ -369,8 +374,16 @@ void Mission::step(Game& g,bool use)
         const auto& d=t.definition;
         if (d.heal && g.life>=100) continue;
         g.life=std::min(100,g.life+d.heal);
-        if (d.use) inventory[d.use]+=d.count;
+        if (d.use==80) g.hud.badgeTime=30;
+        else if (d.use)
+        {
+            inventory[d.use]+=d.count;
+            g.hud.selected=d.use;
+        }
         auto give=[&](const std::string& item,int count) {
+            if (item=="IBPLATE") inventory[Armor]=std::min(150,inventory[Armor]+count);
+            if (item=="IOIL") inventory[Oil]=std::min(150,inventory[Oil]+count);
+            if (item=="ILANTERN") { inventory[Lantern]=1; g.hud.selected=Lantern; }
             const char* weapons[]={"IPISTOL","IRIFLE","ISGUN","IDBSGUN","ISAWGUN","IDYNAM","IKNIFE","IGATGUN"};
             for (int i=0;i<Fists;i++) if (item==weapons[i])
             {
@@ -387,8 +400,15 @@ void Mission::step(Game& g,bool use)
         };
         give(d.item,d.count);
         for (const auto& extra:d.bonus) give(extra.first,extra.second);
-        notify(d.use==100 ? "IRON KEY" : d.use==101 ? "BRASS KEY" : d.use==102 ? "STEEL KEY" :
-               d.heal ? "HEALTH" : d.anim.substr(0,d.anim.find('.')));
+        auto msg=messages.find(d.pickupMessage);
+        if (msg!=messages.end())
+        {
+            auto line=msg->second;
+            auto at=line.find("%d");
+            if (at!=std::string::npos) line.replace(at,2,std::to_string(d.count));
+            notify(line);
+        }
+        else notify(d.heal ? "HEALTH" : d.anim.substr(0,d.anim.find('.')));
         t.health=0;
         g.effects|=1u<<Switch;
     }

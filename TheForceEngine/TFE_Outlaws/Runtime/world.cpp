@@ -1,4 +1,5 @@
 #include "world.h"
+#include "hud.h"
 #include <TFE_Game/igame.h>
 #include <TFE_Jedi/Level/levelData.h>
 #include <TFE_Jedi/Level/level.h>
@@ -17,7 +18,6 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace TFE_Jedi { extern Mat4 s_cameraProj; }
 namespace TFE_Outlaws
 {
 using namespace TFE_Jedi;
@@ -103,7 +103,7 @@ int projectileRoom=-1;
 std::vector<Bitmap> textures;
 std::vector<TextureData*> refs;
 std::array<std::vector<Bitmap>,WeaponCount> weapons;
-std::vector<Sprite> digits,heart;
+HudArt hudArt;
 u32 palette[256];
 u8 colors[32*256],ramp[128];
 fixed16_16 fx(float v) { return floatToFixed16(v); }
@@ -112,6 +112,7 @@ TextureData* texture(const Surface& s) { return s.texture<0 ? nullptr : refs.at(
 
 void updateGeometry(Game& g, bool first)
 {
+    const int lamp=g.lampOn() ? g.sector : -1;
     for (size_t i=0;i<rooms.size();i++)
     {
         auto& dst=sectors[i];
@@ -148,11 +149,12 @@ void updateGeometry(Game& g, bool first)
             dst.dirtyFlags=SDF_ALL;
             src.moved=src.scrolled=false;
         }
+        const int ambient=int(i)==lamp ? std::max(src.ambient,24) : src.ambient;
         if (!first && dst.floorHeight==fx(-src.floor) && dst.ceilingHeight==fx(-src.ceiling) &&
-            dst.ambient==fx(src.ambient)) continue;
+            dst.ambient==fx(ambient)) continue;
         dst.floorHeight=dst.colFloorHeight=fx(-src.floor);
         dst.ceilingHeight=dst.colCeilHeight=fx(-src.ceiling);
-        dst.ambient=fx(src.ambient);
+        dst.ambient=fx(ambient);
         dst.dirtyFlags=SDF_ALL;
         if (!first) sector_setupWallDrawFlags(&dst);
     }
@@ -220,11 +222,7 @@ void openWorld(Game& g)
         for (size_t j=0;j<bank.size();++j)
             weapons[i][j].assign(bank[j].width,bank[j].height,bank[j].pixels,true);
     }
-    if (digits.empty())
-    {
-        digits=spriteBank(g.directory,"NUMBERS.NWX",20);
-        heart=spriteBank(g.directory,"INTHEART.NWX",3);
-    }
+    hudArt.load(g.directory);
     sectors.resize(map.sectors.size());
     rooms.resize(sectors.size());
     s_levelState.sectorCount=sectors.size();
@@ -339,6 +337,7 @@ void restoreWorldDisplay()
 }
 void draw(Game& g)
 {
+    if (g.hud.weapon<0) g.updateHud(0);
     if (render_setResolution()) vfb_setPalette(palette);
     for (size_t i=0;i<g.level.animations.size();++i)
         refs[textures.size()+i]=&textures[g.level.animations[i].frame].tex;
@@ -398,44 +397,56 @@ void draw(Game& g)
     const auto& c=g.eye;
     beginRender();
     renderer_computeCameraTransform(sector,c.pitch*16384/360,c.yaw*16384/360,fx(c.x),fx(-c.y),fx(c.z));
-    if (g.scoped)
-    {
-        s_cameraProj.m0.x*=2.5f;
-        s_cameraProj.m1.y*=2.5f;
-    }
+    const bool sight=g.scoped && g.gun==LongRifle && !g.loading;
+    PinedraGpu::setOutlawsSight(sight);
     u8* screen=vfb_getCpuBuffer();
     drawWorld(screen,sector,colors,ramp);
-    DrawRect clip{0,0,639,399};
-    const int frame=g.weaponFrame();
-    auto& tex=weapons[g.gun][frame].tex;
-    const auto& art=g.guns[g.gun].poses.frames[frame];
-    const int base=g.gun ? art.height+art.pivotY-(g.gun==1 ? 50 : 0) : 145;
-    if (!g.scoped) PinedraGpu::weapon(&tex,&clip,320+art.pivotX*2/3,400-(base-art.pivotY)*5/9,
-                       fx(2.f/3),fx(5.f/9),nullptr,screen);
-    if (g.hudVisible && !g.paused)
+    DrawRect clip{0,0,639,479};
+    const int gun=g.hud.weapon;
+    const auto& poses=g.guns[gun].poses;
+    const int frame=gun==g.gun ? g.weaponFrame() : poses.tracks[0].front();
+    auto& tex=weapons[gun][frame].tex;
+    const auto& art=poses.frames[frame];
+    if (sight)
     {
-        auto blit=[&](Sprite& s,int x,int y){
-            ScreenImage image{s.width,s.height,s.pixels.data(),JBool(1),JBool(0)};
-            PinedraGpu::hud(&image,&clip,x,y,fx(1),fx(1),screen);
+        // The lens is 187–189 pixels above the frame pivot. Keep the
+        // etched crosshair on the centre ray even during recoil.
+        PinedraGpu::weapon(&tex,&clip,320+art.pivotX,428+art.pivotY,fx(1),fx(1),nullptr,screen);
+    }
+    else
+    {
+        const int x=320+art.pivotX+int(std::sin(g.hud.bob)*g.hud.sway*9);
+        const int y=460+art.pivotY+int((1-g.hud.slide)*art.height+(1-g.hud.panel)*42+
+                                     std::cos(2*g.hud.bob)*g.hud.sway*5);
+        PinedraGpu::weapon(&tex,&clip,x,y,fx(1),fx(1),nullptr,screen);
+    }
+    {
+        auto blit=[&](const Sprite& s,int x,int y,int right,int bottom){
+            ScreenImage image{s.width,s.height,const_cast<u8*>(s.pixels.data()),JBool(1),JBool(0)};
+            DrawRect bounds{0,0,right,std::min(bottom,479)};
+            PinedraGpu::hud(&image,&bounds,x,y,fx(1),fx(1),screen);
         };
-        // The alternate card has a shadow cast by the card to its left.
-        const int hearts=(g.life+9)/10;
-        if (!hearts) blit(heart[2],4,19);
-        for (int i=hearts-1;i>=0;--i) blit(heart[i ? 1 : 0],4+13*i,19);
-        auto& bank=g.guns[g.gun].poses;
-        if (g.gun!=Fists && g.gun!=Knife && !bank.tracks[Poses::Card].empty())
+        hudArt.panel(g,blit);
+        if (g.bagOpen) hudArt.browser(g,blit);
+        auto top=[&](Sprite& s,int x,int y) {
+            TextureData tex{};
+            tex.image=s.pixels.data();
+            tex.width=s.width;
+            tex.height=s.height;
+            DrawRect bounds{-640,0,639,479};
+            PinedraGpu::glyph(&tex,&bounds,x,y,fx(1),fx(1),screen);
+        };
+        const float badge=g.hud.badgeTime;
+        if (g.hudVisible && badge>0 && (badge>3 || (int(badge*6)&1)))
         {
-            auto& face=bank.frames[bank.tracks[Poses::Card][0]];
-            auto& shade=bank.tracks[Poses::Shadow];
-            auto& back=shade.empty() ? face : bank.frames[shade[0]];
-            const bool belt=g.capacity>12;
-            const int count=belt ? 1 : g.rounds;
-            const int spacing=std::min(17,105/std::max(1,count-1));
-            const int left=-4-face.width-std::max(0,count-1)*spacing;
-            const auto number=std::to_string(belt ? g.rounds+g.reserve : g.reserve);
-            for (int i=int(number.size())-1;i>=0;--i)
-                blit(digits[2*(number[i]-'0')+1],-38-29*(int(number.size())-1-i),count ? -20 : 19);
-            for (int i=count-1;i>=0;--i) blit(i ? back : face,left+spacing*i,19);
+            auto& star=hudArt.badge[int((30-badge)*10)%hudArt.badge.size()];
+            top(star,star.pivotX-50,80+star.pivotY);
+        }
+        if (g.hudVisible) for (size_t i=0;i<g.script.notices.size();i++)
+        {
+            auto& line=hudArt.messages[i];
+            line.set(hudArt.font,g.script.notices[i].text);
+            top(line.art,4,4+int(i)*hudArt.font.height);
         }
     }
     PinedraGpu::setFlash(int(g.hurt*32),0,0);

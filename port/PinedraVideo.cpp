@@ -130,6 +130,9 @@ void hudSettings()
     }
     const auto& mode = modes[crt ? 0 : checkedMode(g.hdmiMode)];
     const int steps = maxHudScale(mode.width,mode.height);
+#ifdef TFE_OUTLAWS
+    if (steps==1) { ImGui::TextUnformatted("HUD scale   1x  (2x at 1280 x 720)"); return; }
+#endif
     int current = hudScale(g.hudPixelScale,mode.width,mode.height) - 1;
     const char* labels[] = {"1x", "2x", "3x"};
     ImGui::SetNextItemWidth(152);

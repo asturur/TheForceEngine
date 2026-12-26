@@ -120,44 +120,9 @@ void overlay()
         list->AddText(ImGui::GetFont(),font,{x+scale,y+scale},IM_COL32(0,0,0,255),label);
         list->AddText(ImGui::GetFont(),font,{x,y},IM_COL32(255,230,174,255),label);
     };
-    if (hud)
-    {
-        if (game->script.timeout>0) text(6*scale,6*scale,game->script.message.c_str());
-    }
-    if (game->bagOpen)
-    {
-        static const std::pair<int,const char*> items[]={
-            {80,"Badge"},{81,"Doctor bag"},{84,"Rifle scope"},{100,"Iron key"},{101,"Brass key"},
-            {102,"Steel key"},{103,"Square key A"},{104,"Square key B"},{105,"Square key C"},
-            {106,"Square key D"},{107,"Square key E"},{108,"Round key"},{109,"Ink"},
-            {110,"Shovel"},{111,"Crowbar"},{112,"Gear"},{117,"Gold bar"},{118,"Gold sack"}};
-        int count=0;
-        const auto& bag=game->script.inventory;
-        for (auto item:items) count+=bag.count(item.first) && bag.at(item.first)>0;
-        const float row=font*1.25f;
-        list->AddRectFilled({3.f*scale,21.f*scale},{121.f*scale,28.f*scale+row*(1+count)},IM_COL32(22,14,9,218));
-        text(8*scale,24*scale,count ? "INVENTORY" : "INVENTORY EMPTY");
-        float y=24*scale;
-        for (auto item:items)
-        {
-            if (!bag.count(item.first) || bag.at(item.first)<=0) continue;
-            char label[48];
-            snprintf(label,sizeof(label),"%s  x%d",item.second,bag.at(item.first));
-            text(8*scale,y+=row,label);
-        }
-    }
     const char* status=!game->life ? "USE TO RESTART" : game->finished ? "MISSION COMPLETE" :
                        game->paused ? "PAUSED" : nullptr;
     if (status) text(size.x*.5f-strlen(status)*font*.25f,size.y*.35f,status);
-    if (game->scoped && !game->mapVisible)
-    {
-        ImVec2 center{size.x*.5f,size.y*.5f};
-        const float radius=size.y*.44f;
-        const auto color=IM_COL32(20,14,9,230);
-        list->AddCircle(center,radius,color,64,5);
-        list->AddLine({center.x-radius,center.y},{center.x+radius,center.y},color,1.5f);
-        list->AddLine({center.x,center.y-radius},{center.x,center.y+radius},color,1.5f);
-    }
     if (game->mapVisible)
     {
         const auto point=[&](Vec2f p){return ImVec2(size.x*.5f+game->mapZoom*(p.x-game->eye.x),size.y*.5f-game->mapZoom*(p.z-game->eye.z));};
@@ -202,8 +167,20 @@ Input controls()
         if (pressed(IADF_MAP_ZOOM_OUT)) game->mapZoom=std::max(.25f,game->mapZoom/1.5f);
     }
     in.use=down(IADF_USE);
-    if (pressed(IADF_CYCLEWPN_NEXT)) game->cycle(1);
-    if (pressed(IADF_CYCLEWPN_PREV)) game->cycle(-1);
+    const int cycle=int(pressed(IADF_CYCLEWPN_NEXT))-int(pressed(IADF_CYCLEWPN_PREV));
+    if (cycle)
+    {
+        if (game->bagOpen) game->browse(cycle);
+        else game->cycle(cycle);
+    }
+    if (pressed(IADF_HOLSTER_WEAPON) || keyPressed(KEY_L)) game->toggleLamp();
+    if (game->bagOpen && pressed(IADF_USE) && game->life>0)
+    {
+        if (game->hud.selected==Lantern) game->toggleLamp();
+        if (game->hud.selected==81) game->useBag();
+        game->bagOpen=false;
+        in.use=false;
+    }
     const int slots[]={Fists,Pistol,LongRifle,SingleBarrel,DoubleBarrel,SawedOff,Dynamite,Knife,Gatling};
     for (int i=0;i<WeaponCount;i++) if (pressed(InputAction(IADF_WEAPON_1+i))) game->select(slots[i]);
     s32 dx=0,dy=0;
@@ -350,6 +327,7 @@ void Outlaws::loopGame()
                 game->serialize(saved,false);
                 if (game->rounds!=rounds) throw std::runtime_error("Save mismatch");
             }
+            game->updateHud(Game::tick);
             draw(*game);
             if (++checkFrame>=5)
             {
@@ -381,12 +359,7 @@ void Outlaws::loopGame()
         pauseSound(game->paused);
     }
     if (game->paused) { draw(*game); pauseMenu(); return; }
-    if (pressed(IADF_PDA_TOGGLE) && game->script.inventory[81]>0 && game->life>0 && game->life<100)
-    {
-        game->life=std::min(100,game->life+25);
-        --game->script.inventory[81];
-        game->script.notify("DOCTOR BAG");
-    }
+    if (pressed(IADF_PDA_TOGGLE)) game->useBag();
     if (!game->paused)
     {
         const Input in=controls();
@@ -421,6 +394,8 @@ void Outlaws::loopGame()
         game->script.movie.clear();
         if (Media::movie(root,movie)) return;
     }
+    reticle_enable(!game->scoped && !game->bagOpen && !game->mapVisible && game->life>0);
+    game->updateHud(float(TFE_System::getDeltaTime()));
     draw(*game);
     overlay();
 }

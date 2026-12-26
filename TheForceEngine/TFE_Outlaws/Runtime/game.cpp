@@ -90,7 +90,12 @@ struct Segment
 Game::Game(Level& map, const std::string& dir) : level(map)
 {
     const auto motion = fields(dir+"/AIR.PHY"), james = fields(dir+"/CIDJAMES.ITM");
+    loadMovementSound(dir+"/CASHOPEN.WAV");
     const auto player = fields(dir+"/PLAYER.ITM");
+    restEnergy=james.at("E_REST");
+    moveEnergy=james.at("E_MOVE");
+    jumpEnergy=james.at("E_JUMP");
+    crouchEnergy=james.at("E_CROUCH");
     height = player.at("HEIGHT");
     head = james.at("HEAD_HEIGHT");
     radius = james.at("RADIUS");
@@ -323,6 +328,10 @@ void Game::reset(const Camera& start)
     owned[Fists]=true;
     if (level.mission!="RANCH") owned[Pistol]=owned[LongRifle]=true;
     select(owned[Pistol] ? Pistol : Fists);
+    hud={};
+    stamina=100;
+    submerged=0;
+    bagOpen=false;
 }
 
 void Game::animate()
@@ -494,6 +503,95 @@ void Game::move(float dx, float dz)
     eye.z = p.z;
 }
 
+int Game::quantity(int id) const
+{
+    const auto it=script.inventory.find(id);
+    return it==script.inventory.end() ? 0 : it->second;
+}
+
+void Game::useBag()
+{
+    if (quantity(81)>0 && life>0 && life<100)
+    {
+        life=std::min(100,life+25);
+        --script.inventory[81];
+        script.notify("DOCTOR BAG");
+    }
+}
+
+void Game::toggleLamp()
+{
+    if (!quantity(Lantern)) script.notify("LANTERN REQUIRED");
+    else if (!quantity(Oil)) script.notify("OUT OF OIL");
+    else
+    {
+        script.inventory[Lit]=!lampOn();
+        hud.selected=Lantern;
+        script.notify(lampOn() ? "LANTERN ON" : "LANTERN OFF");
+    }
+}
+
+void Game::browse(int direction)
+{
+    int first=0,last=0,previous=0,next=0;
+    for (const auto& entry:script.inventory)
+    {
+        const int id=entry.first;
+        if (entry.second<=0 || id<=0 || id>Lantern) continue;
+        if (!first) first=id;
+        last=id;
+        if (id<hud.selected) previous=id;
+        if (!next && id>hud.selected) next=id;
+    }
+    hud.selected=direction<0 ? (previous ? previous : last) : (next ? next : first);
+}
+
+// Presentation runs even while the player is dead. Freeze it while paused.
+// The simulation can switch guns immediately so a shot always takes priority.
+void Game::updateHud(float seconds)
+{
+    auto& h=hud;
+    const bool init=h.weapon<0;
+    h.badgeTime=std::max(0.f,h.badgeTime-seconds);
+    if (life==0 && !h.skull) playMovementSound(directory+"/CASHOPEN.WAV",.45f);
+    const float dt=init ? 1.f : std::min(.1f,seconds);
+    script.ageMessages(seconds);
+    if (!quantity(h.selected)) browse(1);
+    const float shortStep=dt/.15f;
+    h.panel=approach(h.panel,hudVisible ? 1 : 0,dt/.25f);
+    h.skull=approach(h.skull,life ? 0 : 1,shortStep);
+    for (int i=0;i<10;i++) h.hearts[i]=approach(h.hearts[i],life>10*i ? 1 : 0,shortStep);
+    if (h.displayed!=h.selected)
+    {
+        h.item=approach(h.item,0,dt*2);
+        if (!h.item) h.displayed=h.selected;
+    }
+    if (h.displayed==h.selected) h.item=approach(h.item,h.displayed ? 1 : 0,dt*2);
+
+    if (init || cooldown>0 || scoped)
+    {
+        if (h.weapon!=gun) { h.reserve=reserve; h.digits=1; }
+        h.weapon=gun;
+        h.slide=1;
+    }
+    if (h.weapon!=gun)
+    {
+        h.slide=approach(h.slide,0,dt*2);
+        if (h.slide>0) return;
+        h.weapon=gun;
+    }
+    else h.slide=approach(h.slide,1,dt*2);
+    const int unit=capacity>12 ? 10 : 1;
+    for (int i=0;i<12;i++)
+    {
+        const float target=rounds>i*unit ? 1.f : 0.f;
+        h.cartridges[i]=h.slide==0 ? target : approach(h.cartridges[i],target,shortStep);
+    }
+    if (init || !h.slide) { h.reserve=reserve; h.digits=1; }
+    h.digits=approach(h.digits,h.reserve==reserve ? 1 : 0,shortStep);
+    if (!h.digits) h.reserve=reserve;
+}
+
 void Game::select(int slot)
 {
     if (slot < 0 || slot >= WeaponCount || !owned[slot] || gun == slot || life <= 0) return;
@@ -509,13 +607,15 @@ void Game::select(int slot)
 int Game::weaponFrame() const
 {
     const auto& g=guns[gun];
-    const int action=loading>0 ? 3 : cooldown>0 ? (altShot ? 2 : 1) : 0;
+    const bool scope=scoped && gun==LongRifle && !loading;
+    const int action=scope ? (cooldown>0 ? Poses::ScopeFire : Poses::Scope) :
+        loading>0 ? 3 : cooldown>0 ? (altShot ? 2 : 1) : 0;
     const auto& track=g.poses.tracks[action];
-    if (!action) return track.front();
+    if (!action || action==Poses::Scope) return track.front();
     const float span=loading>0 ? (gun==SingleBarrel ? .6f : .3f) :
                      altShot && gun==Pistol ? .4f*g.delay : g.delay;
     const float elapsed=std::max(0.f,1-(loading>0 ? loading : cooldown)/span);
-    const int start=track.size()>1 && track[0]==g.poses.tracks[0][0] ? 1 : 0;
+    const int start=track.size()>1 && track[0]==g.poses.tracks[scope ? Poses::Scope : 0][0] ? 1 : 0;
     return track[std::min(int(track.size())-1,start+int(elapsed*(track.size()-start)))];
 }
 void Game::cycle(int direction)
@@ -765,6 +865,7 @@ void Game::step(const Input& input)
     if (!wet && input.jump && grounded && !input.crouch)
     {
         effects |= 1u<<Jump;
+        stamina=std::max(0.f,stamina+jumpEnergy);
         vertical = jumpSpeed;
         grounded = false;
     }
@@ -802,6 +903,17 @@ void Game::step(const Input& input)
     }
     eye.y = feet+body-head;
     waterTransition();
+    const float motion=std::min(1.f,std::hypot(vx,vz)/speed);
+    const float rate=input.crouch ? crouchEnergy : motion>.6f ? moveEnergy : restEnergy;
+    stamina=std::max(0.f,std::min(100.f,stamina+rate*tick));
+    submerged=(level.sectors[sector].flags&128) ? std::min(30.f,submerged+tick) : 0;
+    hud.bob=std::fmod(hud.bob+motion*tick*13.f,6.2831853f);
+    hud.sway=approach(hud.sway,grounded ? motion : 0.f,tick*5);
+    if (!(ticks%120) && lampOn() && !--script.inventory[Oil])
+    {
+        script.inventory[Lit]=0;
+        script.notify("OUT OF OIL");
+    }
     if (ticks%120==0 && !level.mission.empty())
     {
         const u32 hazard=((dest.flags>>18)&7) | (grounded ? (dest.flags>>21)&7 : 0);
@@ -1168,7 +1280,10 @@ void Game::think()
         const int accuracy = int(82-dist*.4f-(std::hypot(vx,vz)>8 ? 25 : 0)-(body<height ? 15 : 0));
         if (int((random>>16)%100)<accuracy)
         {
-            life = std::max(0,life-(level.mission.empty() ? 6 : std::max(1,int(t.definition.damage*4))));
+            const int hit=level.mission.empty() ? 6 : std::max(1,int(t.definition.damage*4));
+            const int absorbed=std::min(quantity(Armor),hit);
+            if (absorbed) script.inventory[Armor]-=absorbed;
+            life=std::max(0,life-hit+absorbed);
             hurt = .27f;
             if (!life) { effects |= 1u<<Death; return; }
         }
@@ -1184,6 +1299,41 @@ void Game::combatTest()
     auto idle = [&](int n) { while (n-- > 0) step({}); };
     if (level.mission.empty())
     {
+        reset(level.spawn);
+        updateHud(0);
+        check(hud.hearts.back()==1 && hud.cartridges[5]==1 && hud.cartridges[6]==0 &&
+              hud.reserve==18,"Bad starting HUD");
+        life=54;
+        rounds=2;
+        reserve=0;
+        updateHud(.075f);
+        check(hud.hearts[6]>0 && hud.hearts[6]<1 && hud.cartridges[3]<1,"Cards did not slide");
+        for (int i=0;i<5;i++) updateHud(.1f);
+        check(hud.hearts[5]==1 && !hud.hearts[6] && !hud.cartridges[2] && !hud.reserve,
+              "Incorrect health or ammo");
+        select(Gatling);
+        rounds=61;
+        for (int i=0;i<12;i++) updateHud(.1f);
+        check(hud.weapon==Gatling && hud.slide==1 && hud.cartridges[6] && !hud.cartridges[7],
+              "Gatling belt display");
+        select(LongRifle);
+        scoped=true;
+        updateHud(.01f);
+        check(weaponFrame()==guns[LongRifle].poses.tracks[Poses::Scope].front(),"Missing scope");
+        for (int i=0;i<11;i++) script.notify(std::to_string(i));
+        check(script.notices.size()==10 && script.notices.front().text=="1","Message queue");
+        script.ageMessages(4);
+        check(script.notices.empty(),"Stale HUD message");
+        script.inventory={{81,1},{101,1},{Lantern,1},{Oil,5}};
+        browse(1);
+        check(hud.selected==81,"Missing doctor bag");
+        useBag();
+        check(life==79 && !quantity(81),"Medical bag count");
+        browse(-1);
+        check(hud.selected==Lantern,"Inventory wrap");
+        toggleLamp();
+        check(lampOn(),"Lamp failed to light");
+        script=Mission{};
         reset({-468,0,264,0,0});
         select(DoubleBarrel);
         Input alternate;
@@ -1270,7 +1420,7 @@ void Game::storyTest()
               "Masked wall did not distinguish cover from holes");
         const int room=script.names.at("MHBRASS");
         script.event(*this,room,0,32);
-        check(script.message==script.messages.at(801),"No locked-door feedback");
+        check(!script.notices.empty() && script.notices.back().text==script.messages.at(801),"No locked-door feedback");
         const auto& vertices=script.movers.at(room);
         check(!vertices.empty(),"Missing brass door vertices");
         auto key=std::find_if(targets.begin(),targets.end(),[](const Target& t){return t.health>0 && t.definition.use==101;});
@@ -1280,6 +1430,8 @@ void Game::storyTest()
         eye.y+=4;
         script.step(*this,false);
         check(script.inventory[101] && key->health==0,"Brass key not collected");
+        check(hud.selected==101 && !script.notices.empty() && script.notices.back().text==script.messages.at(301),
+              "Brass key card or localized message missing");
         script.event(*this,room,0,32);
         for (int i=0;i<190;i++) script.step(*this,false);
         bool rotated=false;

@@ -30,6 +30,16 @@ struct Target
 };
 
 enum Weapon { Pistol, LongRifle, SingleBarrel, DoubleBarrel, SawedOff, Dynamite, Knife, Gatling, Fists, WeaponCount };
+// These passive items have no USE_ID. Allocate unused inventory slots so
+// their quantities travel through the existing v5 serializer.
+enum Equipment { Lantern=240, Oil, Armor, Lit };
+struct HudState
+{
+    std::array<float,10> hearts{};
+    std::array<float,12> cartridges{};
+    float badgeTime=0, skull=0, slide=1, digits=1, item=0, panel=1, bob=0, sway=0;
+    int weapon=-1, reserve=0, selected=0, displayed=0;
+};
 struct Game
 {
     static constexpr float tick = 1.f/120;
@@ -43,6 +53,14 @@ struct Game
     float cooldown, loading, feedback;
     bool scoped=false,altShot=false,hudVisible=true,bagOpen=false;
     float mapZoom=2;
+    HudState hud;
+    float stamina=100, submerged=0;
+    void updateHud(float seconds);
+    void browse(int direction);
+    int quantity(int id) const;
+    bool lampOn() const { return quantity(Lantern) && quantity(Oil) && quantity(Lit); }
+    void toggleLamp();
+    void useBag();
     bool paused = false, changed = true, finished = false, mapVisible = false;
     unsigned effects = 0;
     std::map<std::string,ActorBank> actorBanks;
@@ -98,6 +116,7 @@ private:
     float clock, feet, body, vertical, vx, vz, radius, height, head, divisor;
     float speed, accel, brake, jumpSpeed, stepHeight, airControl, turnRate, pitchRate;
     float horseRadius = 0;
+    float restEnergy,moveEnergy,jumpEnergy,crouchEnergy;
     unsigned ticks = 0, random = 1;
     bool sight(const Target& enemy) const;
     void think();

@@ -1206,6 +1206,11 @@ void drawBloomMask(const uint32_t* palette, float spread, int outputWidth, int o
 // widescreen HUD visible in the margins.
 bool drawingWorld() { return active && !TFE_DarkForces::hasMenuCursor(); }
 
+#ifdef TFE_OUTLAWS
+static bool rifleSight=false;
+void setOutlawsSight(bool on) { rifleSight=on; }
+#endif
+
 bool render(SDL_Renderer* renderer, const uint32_t* palette) {
     if (!drawingWorld()) return false;
     SDL_RenderFlush(renderer);
@@ -1274,6 +1279,29 @@ bool render(SDL_Renderer* renderer, const uint32_t* palette) {
         composite(glow, graphics.bloomStrength, 0, 0);
         restoreWorldState();
     }
+#ifdef TFE_OUTLAWS
+    if (rifleSight) {
+        // Reuse the normal portal traversal. The lens only sees a subset
+        // of these triangles. The opaque NWX rim covers the square corners.
+        const int size=2*int(std::ceil(53.f*h/480));
+        const int left=(w-size)/2, bottom=(h-size)/2;
+        glViewport(left,bottom,size,size);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(left,bottom,size,size);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glMatrixMode(GL_PROJECTION);
+        glLoadIdentity();
+        const float dx=x*size/(2.5f*w),dy=y*size/(2.5f*h);
+        glFrustum(-dx,dx,-dy,dy,nearZ,4096.0);
+        glMatrixMode(GL_MODELVIEW);
+        drawScene(palette,false);
+        if (graphics.dynamicLighting) drawLights(palette);
+        if (actors) for (unsigned i=0;i<actorCount;++i)
+            reflectLight(actorBatches[i],palette,actorBatches[i].vertices.data());
+        glDisable(GL_SCISSOR_TEST);
+        glViewport(0,0,w,h);
+    }
+#endif
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
@@ -1290,14 +1318,26 @@ bool render(SDL_Renderer* renderer, const uint32_t* palette) {
         screen.assign(batch.vertices.begin(),batch.vertices.end());
         const Layout layout = batch.material.layout;
         const bool panel = layout == Layout::Hud;
+#ifdef TFE_OUTLAWS
+        const int originX = panel ? (w-640*scale)/2 : (screen.front().x<0 ? w : 0);
+#else
         const int originX = panel && screen.front().x < 0 ? w : 0;
+#endif
         for (auto& vertex : screen) {
             if (layout == Layout::Weapon) {
                 vertex.x = PinedraVideo::margin(w,h) + vertex.x * (PinedraVideo::canvasWidth(h)/640.f);
+#ifdef TFE_OUTLAWS
+                vertex.y *= h/480.f;
+#else
                 vertex.y *= h/400.f;
+#endif
             } else {
                 vertex.x = originX + vertex.x * scale;
+#ifdef TFE_OUTLAWS
+                vertex.y = (panel ? h-480*scale : 0) + vertex.y * scale;
+#else
                 vertex.y = (panel ? h : 0) + vertex.y * scale;
+#endif
             }
         }
 #ifdef TFE_OUTLAWS

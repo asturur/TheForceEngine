@@ -66,6 +66,7 @@ struct Definition
     std::vector<std::pair<std::string,int>> bonus;
     std::string drop,shot,hurt,death;
     float aggression=2,delay=0,damage=2;
+    int pickupMessage=0;
 };
 struct Placement
 {
@@ -86,11 +87,20 @@ struct Sprite
 // A negative frame selects the initial pose in the first NWX sequence.
 Sprite sprite(const std::string& directory, const std::string& file, int frame = -1);
 
+struct HudFont
+{
+    struct Character { int x,y,advance,width,height; u32 offset; };
+    int baseline,height;
+    std::array<Character,256> letters;
+    std::vector<u8> pixels;
+};
+HudFont readFont(const std::string& directory,const std::string& file);
+
 struct Poses
 {
     std::vector<Sprite> frames;
-    enum { Card=4, Shadow=5 };
-    std::array<std::vector<int>,6> tracks;
+    enum { Card=4, Shadow=5, Scope=6, ScopeFire=7 };
+    std::array<std::vector<int>,8> tracks;
 };
 Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores);
 std::vector<Sprite> spriteBank(const std::string& directory,const std::string& file,int count);

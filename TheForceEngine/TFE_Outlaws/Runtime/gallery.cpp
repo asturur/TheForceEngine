@@ -300,6 +300,41 @@ namespace TFE_Outlaws
 {
 // Gallery uses single-piece frames. Decode just the requested cell, retaining
 // the authored origin and the palette indices for lighting and transparency.
+// CD INFO fonts store a byte-to-glyph map, 16-byte metrics and one
+// row-major bitmap pool. Keep signed bearings separate from advances.
+HudFont readFont(const std::string& directory,const std::string& file)
+{
+    Reader r(directory,file);
+    HudFont font{};
+    const auto count=r.word(),size=r.word();
+    font.height=r.number();
+    font.baseline=r.number();
+    require(count==256 && size<=1048576 && font.height>0 && font.height<=32 &&
+        font.baseline>=0 && font.baseline<=font.height,"Invalid LAF header");
+    r.seek(32);
+    const auto* lookup=r.take(512);
+    for (int i=0;i<256;i++)
+    {
+        const int glyph=lookup[2*i]+256*lookup[2*i+1];
+        require(glyph<256,"Bad LAF character");
+        r.seek(544+glyph*16);
+        auto& ch=font.letters[i];
+        ch.offset=r.word();
+        ch.advance=r.byte();
+        ch.x=int8_t(r.byte());
+        ch.y=int8_t(r.byte());
+        r.byte();
+        ch.width=r.number();
+        ch.height=r.number();
+        require(ch.width>=0 && ch.width<=64 && ch.height>=0 && ch.height<=64 &&
+            ch.offset<=size && u32(ch.width*ch.height)<=size-ch.offset,"Invalid LAF glyph");
+    }
+    r.seek(544+16*count);
+    const auto* pool=r.take(size);
+    font.pixels.assign(pool,pool+size);
+    return font;
+}
+
 static Sprite decodeSprite(Reader& r,const std::string& file,int frame)
 {
     r.seek(0);
@@ -452,6 +487,7 @@ Poses weaponPoses(const std::string& directory,const std::string& file,const std
     for (int chore:chores) clips[chore];
     clips[11];
     clips[12];
+    if (file=="IJRIFLE.NWX") { clips[20]; clips[21]; }
     readChores(r,file,poses.frames,[&](int i,int d)->ActorBank::Clip* {
         return !d && clips.count(i) ? &clips.at(i) : nullptr;
     });
@@ -464,6 +500,13 @@ Poses weaponPoses(const std::string& directory,const std::string& file,const std
     }
     poses.tracks[Poses::Card]=clips.at(11).views[0];
     poses.tracks[Poses::Shadow]=clips.at(12).views[0];
+    if (file=="IJRIFLE.NWX")
+    {
+        poses.tracks[Poses::Scope]=clips.at(20).views[0];
+        poses.tracks[Poses::ScopeFire]=clips.at(21).views[0];
+        require(!poses.tracks[Poses::Scope].empty() && !poses.tracks[Poses::ScopeFire].empty(),
+                "Missing rifle scope frames");
+    }
     return poses;
 }
 
@@ -748,6 +791,12 @@ Level mission(const std::string& directory, const std::string& name,int difficul
         for (size_t j=8;j<r.size();j+=2) d.bonus.emplace_back(r[j],int(value(r[j+1])));
         loot[r[0]]=d;
         if (types.count(r[0])) types[r[0]]=d;
+    });
+    rows(path+"/PICKUPS.TXT",[&](const Row& r){
+        require(r.size()==2 && loot.count(r[0]),"Invalid pickup message");
+        auto& d=loot.at(r[0]);
+        d.pickupMessage=std::stoi(r[1]);
+        if (types.count(r[0])) types[r[0]].pickupMessage=d.pickupMessage;
     });
     rows(path+"/COMBAT.TXT",[&](const Row& r){
         require(r.size()==8 && types.count(r[0]),"Invalid combat profile");
