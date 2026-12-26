@@ -325,7 +325,7 @@ void Outlaws::loopGame()
         if (!pressed(IADF_MENU_TOGGLE) && !pressed(IADF_USE) && !pressed(IADF_JUMP) &&
             Media::frame(float(TFE_System::getDeltaTime()))) return;
         Media::stop();
-        TFE_Jedi::render_setResolution(true);
+        restoreWorldDisplay();
         reticle_enable(!game->paused);
         if (game->paused) TFE_Audio::pause();
         else if (!credits) Media::music(root,level.mission);

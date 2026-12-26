@@ -310,6 +310,13 @@ void openWorld(Game& g)
     projectile.self=&projectile;
     obj3d_setData(&projectile,TFE_Model_Jedi::get("GDYNAM.3DO"));
     renderer_setLimits();
+    restoreWorldDisplay();
+}
+void restoreWorldDisplay()
+{
+    // SAN playback replaces the indexed framebuffer and its 256 colors.
+    // Restore both before any game materials enter the GPU texture cache.
+    PinedraGpu::reset();
     render_setResolution(true);
     renderer_setSourcePalette(palette);
     vfb_setPalette(palette);
