@@ -8,7 +8,7 @@ namespace TFE_Outlaws
 struct Input
 {
     float forward = 0, right = 0, turn = 0, look = 0;
-    bool run = false, crouch = false, jump = false, fire = false, reload = false, use = false;
+    bool run = false, crouch = false, jump = false, fire = false, alternate = false, reload = false, use = false;
 };
 
 struct Target
@@ -39,14 +39,16 @@ struct Game
     Camera eye;
     int sector, rounds, reserve, capacity, hits;
     float cooldown, loading, feedback;
+    bool scoped=false,altShot=false,hudVisible=true,bagOpen=false;
+    float mapZoom=2;
     bool paused = false, changed = true, finished = false, mapVisible = false;
     unsigned effects = 0;
     std::vector<Target> targets;
     struct Gun
     {
         int capacity, ammo, loaded, saved, pellets;
-        float range, damage, spread, delay;
-        std::vector<Sprite> frames;
+        float range, damage, spread, delay, altRange, altDamage, altSpread, altVariance;
+        Poses poses;
     };
     std::array<Gun,WeaponCount> guns;
     std::array<bool,WeaponCount> owned{};
@@ -56,6 +58,7 @@ struct Game
         float x=0,y=0,z=0,dx=0,dy=0,dz=0,fuse=0;
     } stick;
     float blastRange,wallRange,blastDamage,fuse,throwPitch,throwSpeed;
+    int weaponFrame() const;
     void cycle(int direction);
     void updateStick();
     void damage(Target& target,float amount);
@@ -95,7 +98,7 @@ private:
     unsigned ticks = 0, random = 1;
     bool sight(const Target& enemy) const;
     void think();
-    void pellet(float yaw, float pitch);
+    void pellet(float yaw, float pitch,bool alternate);
     int opened, gate, flicker, slave;
     bool grounded;
     void readScript(const std::string& path);
@@ -106,6 +109,6 @@ private:
     float bottom(const Sector& s,float x,float z) const;
     float top(const Sector& s,float x,float z) const;
     void waterTransition();
-    void fire();
+    void fire(bool alternate);
 };
 }

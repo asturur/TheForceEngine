@@ -456,8 +456,13 @@ static bool bitmap(const Material& m, const TFE_Jedi::DrawRect* clip, int x, int
         const bool panel = m.layout == Layout::Hud;
         // A negative left edge denotes the right panel. Y is relative
         // to the bottom of the window, including the slide animation.
+#ifdef TFE_OUTLAWS
+        const float l=panel ? x : x/2;
+        const float t=panel ? y-m.h : y/2;
+#else
         const float l = panel ? (x < 320 ? 0 : -m.w) : x/2;
         const float t = panel ? y/2 - 161 - m.h : y/2;
+#endif
         const float r = l + m.w, b = t + m.h;
         const float u = float(m.w)/padded(m.w), v = float(m.h)/padded(m.h);
         quad(m,{l,t,0,0},{r,t,u,0},{r,b,u,v},{l,b,0,v});

@@ -114,7 +114,6 @@ Game::Game(Level& map, const std::string& dir) : level(map)
     const char* sprites[]={"IJPISTOL.NWX","IJRIFLE.NWX","IJSHTGUN.NWX","IJDBSGUN.NWX","IJSAWGUN.NWX",
                            "IJDYNAM.NWX","IJKNIFE.NWX","IGATGUN.NWX","IJFIST.NWX"};
     const int totals[]={int(player.at("ST_BULL")),int(player.at("ST_CART")),10,6,6,1,1,100,1};
-    const int frames[]={6,6,6,6,6,6,4,5,5};
     const float delays[]={.4f,.55f,.78f,.29f,.29f,1.f,.5f,.05f,.45f};
     for (int i=0;i<WeaponCount;++i)
     {
@@ -126,10 +125,15 @@ Game::Game(Level& map, const std::string& dir) : level(map)
         g.damage = cfg.at("DAMAGE_1");
         g.pellets = int(cfg.at("SHOT_MULTIPLES"));
         g.spread = cfg.at("SPREAD_1");
+        g.altRange=cfg.at("RANGE_2");
+        g.altDamage=cfg.at("DAMAGE_2");
+        g.altSpread=cfg.at("SPREAD_2");
+        g.altVariance=cfg.count("VARIANCE_2") ? cfg.at("VARIANCE_2") : 0;
         g.delay = delays[i];
         check(g.capacity > 0 && g.capacity <= 100 && g.ammo >= g.capacity &&
               g.pellets >= 1 && g.pellets <= 16 && (i==Dynamite || g.damage > 0) && g.range > 0, "Invalid weapon");
-        for (int j=0;j<6;++j) g.frames.push_back(sprite(dir,sprites[i],std::min(j,frames[i]-1)+(i==0 ? 2 : 0)));
+        g.poses=weaponPoses(dir,sprites[i],{int(cfg.at("REST_CHOR")),int(cfg.at("FIRE_CHOR_1")),
+            int(cfg.at("FIRE_CHOR_2")),cfg.count("RELOAD_CHOR") ? int(cfg.at("RELOAD_CHOR")) : 0});
     }
     check(radius >= .5f && radius <= 3 && height > head && divisor >= 1 && speed > 0 &&
           speed*tick < radius,
@@ -487,6 +491,7 @@ void Game::select(int slot)
 {
     if (slot < 0 || slot >= WeaponCount || !owned[slot] || gun == slot || life <= 0) return;
     if (gun>=0) { guns[gun].loaded = rounds; guns[gun].saved = reserve; }
+    scoped=false;
     gun = slot;
     loading = 0;
     capacity = guns[gun].capacity;
@@ -494,6 +499,18 @@ void Game::select(int slot)
     reserve = guns[gun].saved;
 }
 
+int Game::weaponFrame() const
+{
+    const auto& g=guns[gun];
+    const int action=loading>0 ? 3 : cooldown>0 ? (altShot ? 2 : 1) : 0;
+    const auto& track=g.poses.tracks[action];
+    if (!action) return track.front();
+    const float span=loading>0 ? (gun==SingleBarrel ? .6f : .3f) :
+                     altShot && gun==Pistol ? .4f*g.delay : g.delay;
+    const float elapsed=std::max(0.f,1-(loading>0 ? loading : cooldown)/span);
+    const int start=track.size()>1 && track[0]==g.poses.tracks[0][0] ? 1 : 0;
+    return track[std::min(int(track.size())-1,start+int(elapsed*(track.size()-start)))];
+}
 void Game::cycle(int direction)
 {
     for (int i=1;i<WeaponCount;i++)
@@ -502,26 +519,37 @@ void Game::cycle(int direction)
         if (owned[slot]) { select(slot); break; }
     }
 }
-void Game::fire()
+void Game::fire(bool alternate)
 {
     if (gun==Dynamite && stick.room>=0) return;
     const Effect sounds[]={Shot,Rifle,Shotgun,DoubleShot,SawShot,Throw,Jab,GatlingShot,Punch};
-    effects |= 1u<<sounds[gun];
-    if (gun!=Fists && gun!=Knife) --rounds;
+    altShot=alternate;
+    const bool both=alternate && (gun==DoubleBarrel || gun==SawedOff) && rounds>=2;
+    const auto effect=both ? DoubleShot : gun==Knife && alternate ? Jab : sounds[gun];
+    effects |= 1u<<effect;
+    if (gun!=Fists && gun!=Knife) rounds-=both ? 2 : 1;
     const auto& g = guns[gun];
-    cooldown = g.delay;
+    cooldown=alternate && gun==Pistol ? g.delay*.4f : g.delay;
     if (gun==Dynamite)
     {
         const float a=eye.yaw*radians,p=(eye.pitch+throwPitch)*radians;
-        stick={sector,eye.x,eye.y,eye.z,throwSpeed*std::sin(a)*std::cos(p),throwSpeed*std::sin(p),
-               throwSpeed*std::cos(a)*std::cos(p),fuse};
+        const float speed=alternate ? 0 : throwSpeed;
+        stick={sector,eye.x,eye.y,eye.z,speed*std::sin(a)*std::cos(p),speed*std::sin(p),
+               speed*std::cos(a)*std::cos(p),fuse};
         return;
     }
-    for (int i=0;i<g.pellets;++i)
+    const int pellets=g.pellets*(both ? 2 : 1);
+    for (int i=0;i<pellets;++i)
     {
-        const float angle = 6.283185f*i/g.pellets;
-        const float spread = i ? g.spread*.5f : 0;
-        pellet(eye.yaw+spread*std::cos(angle),eye.pitch+spread*std::sin(angle));
+        const float angle = 6.283185f*i/pellets;
+        const float spread = i ? (alternate ? g.altSpread : g.spread)*.5f : 0;
+        float variance=0;
+        if (alternate && gun==Pistol)
+        {
+            random=1664525u*random+1013904223u;
+            variance=(float(random>>16)/32768.f-1)*g.altVariance;
+        }
+        pellet(eye.yaw+variance+spread*std::cos(angle),eye.pitch+spread*std::sin(angle),alternate);
     }
 }
 
@@ -612,12 +640,12 @@ void Game::updateStick()
     }
     p.room=-1;
 }
-void Game::pellet(float yaw, float pitch)
+void Game::pellet(float yaw, float pitch,bool alternate)
 {
     const float a = yaw*radians, slope = std::tan(pitch*radians);
     const auto& g = guns[gun];
     const Point origin{eye.x,eye.z}, direction{std::sin(a),std::cos(a)};
-    float near = 0, far = g.range*std::cos(pitch*radians);
+    float near = 0, far = (alternate ? g.altRange : g.range)*std::cos(pitch*radians);
     int room = sector;
     for (size_t hop = 0; hop < level.sectors.size(); ++hop)
     {
@@ -651,7 +679,7 @@ void Game::pellet(float yaw, float pitch)
         }
         if (struck)
         {
-            damage(*struck,g.damage);
+            damage(*struck,alternate ? g.altDamage : g.damage);
             return;
         }
         if (!exit) return;
@@ -762,7 +790,7 @@ void Game::step(const Input& input)
     feedback = std::max(0.f,feedback-tick);
     cooldown = std::max(0.f,cooldown-tick);
     if (gun==Dynamite && !rounds && !loading && reserve) { ++rounds; --reserve; }
-    if (input.fire && rounds > 0) loading = 0;
+    if ((input.fire || input.alternate) && rounds > 0) loading = 0;
     if (loading > 0)
     {
         loading = std::max(0.f,loading-tick);
@@ -778,8 +806,8 @@ void Game::step(const Input& input)
     if (!cooldown && !loading)
     {
         if (input.reload && rounds < capacity && reserve) loading = gun==2 ? .6f : .3f;
-        else if (input.fire && rounds > 0) fire();
-        else if (input.fire) { effects |= 1u<<Empty; cooldown = .4f; }
+        else if ((input.fire || input.alternate) && rounds > 0) fire(input.alternate);
+        else if (input.fire || input.alternate) { effects |= 1u<<Empty; cooldown = .4f; }
     }
 }
 }
@@ -1069,6 +1097,12 @@ void Game::combatTest()
     if (level.mission.empty())
     {
         reset({-468,0,264,0,0});
+        select(DoubleBarrel);
+        Input alternate;
+        alternate.alternate=true;
+        step(alternate);
+        check(!rounds,"Both barrels must consume two shells");
+        reset({-468,0,264,0,0});
         idle(700);
         check(life==100,"Incoming fire through closed shutter");
         select(1);
@@ -1224,6 +1258,18 @@ void Game::storyTest()
         }
         wait(100);
         check(action("WPGATE2").current==1 && !script.inventory[112],"Three gears failed to lift gate");
+    }
+    if (level.mission=="RANCH")
+    {
+        const int room=script.names.at("CRASH1");
+        auto window=std::find_if(level.animations.begin(),level.animations.end(),[&](const Animation& a){
+            return a.sector==room && a.wall==0x1f587ae3;
+        });
+        check(window!=level.animations.end(),"Missing Ranch window");
+        const int initial=window->frame;
+        script.event(*this,room,window->wall,256);
+        wait(72);
+        check(window->frame!=initial && window->stopped,"Shot failed to break Ranch window");
     }
     if (level.mission=="CLIFF")
     {

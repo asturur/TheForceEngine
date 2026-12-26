@@ -2,6 +2,7 @@
 // Read the flat GALLERY subset of the original CD 2 binary formats.
 // All numbers in LVB and OBB are little endian and may be unaligned.
 #include "gallery.h"
+#include "effects.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -13,6 +14,11 @@ namespace TFE_Outlaws
 {
 namespace
 {
+void require(bool ok,const char* reason)
+{
+    if (!ok) throw std::runtime_error(reason);
+}
+
 void require(bool ok, const std::string& reason)
 {
     if (!ok) throw std::runtime_error(reason);
@@ -115,15 +121,22 @@ Image readPCX(const std::string& directory, const std::string& file)
     const int stride = field(66);
     require(header[0] == 10 && header[2] == 1 && header[3] == 8 && header[65] == 1 &&
             w > 0 && h > 0 && stride >= w && stride <= 1024 && h <= 1024, "Unsupported PCX: " + file);
-    Image image{w, h, std::vector<u8>(w*h), {}};
+    Image image{w, h, std::vector<u8>(stride*h), {}};
     for (int p = 0; p < stride*h; )
     {
         const u8 code = r.byte();
         const int n = code >= 192 ? code & 63 : 1;
         const u8 value = code >= 192 ? r.byte() : code;
         require(n && p+n <= stride*h, "Invalid PCX run");
-        for (int j = 0; j < n; ++j, ++p)
-            if (p%stride < w) image.pixels[p/stride*w + p%stride] = value;
+        if (n==1) image.pixels[p]=value;
+        else std::memset(image.pixels.data()+p,value,n);
+        p+=n;
+    }
+    if (stride!=w)
+    {
+        for (int y=1;y<h;y++)
+            std::memmove(image.pixels.data()+y*w,image.pixels.data()+y*stride,w);
+        image.pixels.resize(w*h);
     }
     require(r.byte() == 12, "Missing PCX palette in " + file);
     std::memcpy(image.rgb.data(), r.take(768), 768);
@@ -287,9 +300,9 @@ namespace TFE_Outlaws
 {
 // Gallery uses single-piece frames. Decode just the requested cell, retaining
 // the authored origin and the palette indices for lighting and transparency.
-Sprite sprite(const std::string& directory, const std::string& file, int frame)
+static Sprite decodeSprite(Reader& r,const std::string& file,int frame)
 {
-    Reader r(directory, file);
+    r.seek(0);
     auto signature = [&](const char* sig) {
         require(!std::memcmp(r.take(4), sig, 4), "Bad NWX section in " + file);
     };
@@ -369,6 +382,58 @@ Sprite sprite(const std::string& directory, const std::string& file, int frame)
     }
     return result;
 }
+Sprite sprite(const std::string& directory,const std::string& file,int frame)
+{
+    Reader r(directory,file);
+    return decodeSprite(r,file,frame);
+}
+std::vector<Sprite> spriteBank(const std::string& directory,const std::string& file,int count)
+{
+    Reader r(directory,file);
+    std::vector<Sprite> bank;
+    for (int i=0;i<count;i++) bank.push_back(decodeSprite(r,file,i));
+    return bank;
+}
+Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores)
+{
+    Reader r(directory,file);
+    r.seek(28);
+    r.seek(r.word());
+    require(!std::memcmp(r.take(4),"CHOT",4),"Missing weapon sequences");
+    const int count=r.number();
+    require(count>0 && count<=256,"Invalid chore count");
+    r.word();
+    Poses poses;
+    std::map<int,int> decoded;
+    for (int index=0;index<count;++index)
+    {
+        require(r.number()==index,"Invalid weapon chore");
+        const int size=r.number();
+        require(size>=28 && size<1048576,"Invalid chore length");
+        const auto* data=r.take(size-4);
+        const u32 words=u32(data[20]) | u32(data[21])<<8 | u32(data[22])<<16 | u32(data[23])<<24;
+        require(words<=u32(size-28)/2,"Truncated weapon track");
+        for (size_t j=0;j<chores.size();++j) if (chores[j]==index)
+        {
+            auto& track=poses.tracks[j];
+            // First-person weapons only use the first direction. Sound and
+            // ammo events are handled by the fixed-step simulation.
+            for (u32 k=0;k<words;++k)
+            {
+                const int code=data[24+2*k]+256*data[25+2*k];
+                if (code==0xffff || code==0xfffe) break;
+                if (code>=0x8000) { k+=2; continue; }
+                if (!decoded.count(code)) decoded.emplace(code,int(decoded.size()));
+                track.push_back(decoded.at(code));
+            }
+        }
+    }
+    require(!poses.tracks[0].empty(),"No rest pose in "+file);
+    for (auto& track:poses.tracks) if (track.empty()) track=poses.tracks[0];
+    poses.frames.resize(decoded.size());
+    for (auto& entry:decoded) poses.frames[entry.second]=decodeSprite(r,file,entry.first);
+    return poses;
+}
 }
 
 #include <sstream>
@@ -384,15 +449,25 @@ template<class F> void rows(const std::string& path, F visit)
 {
     std::ifstream input(path);
     require(bool(input), "Missing "+path+" (prepare both discs with --disc1)");
-    std::string line, s;
+    std::string line;
+    Row row;
     while (std::getline(input,line))
     {
-        std::istringstream parser(line.substr(0,line.find('#')));
-        Row row;
-        while (parser >> s)
+        row.clear();
+        // LVT and OBT use ASCII tokens. Skip the locale and stream
+        // allocations for the many short lines in a campaign level.
+        size_t i=0;
+        while (i<line.size())
         {
-            for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
-            row.push_back(s);
+            while (i<line.size() && static_cast<unsigned char>(line[i])<=32) ++i;
+            if (i==line.size() || line[i]=='#') break;
+            const size_t start=i;
+            while (i<line.size() && static_cast<unsigned char>(line[i])>32 && line[i]!='#')
+            {
+                if (line[i]>='a' && line[i]<='z') line[i]-='a'-'A';
+                ++i;
+            }
+            row.emplace_back(line,start,i-start);
         }
         if (!row.empty()) visit(row);
     }
@@ -425,6 +500,22 @@ Level mission(const std::string& directory, const std::string& name,int difficul
     const auto path = directory+"/story/"+name;
     Level map{};
     map.mission = name;
+    const auto addTexture=[&](const std::string& file){
+        Image img = readPCX(path,file);
+        // Resample the rare non-power-of-two source to a repeatable GL texture.
+        int w = 1, h = 1;
+        while (w < img.width && w < 512) w *= 2;
+        while (h < img.height && h < 512) h *= 2;
+        if (w != img.width || h != img.height)
+        {
+            std::vector<u8> pixels(w*h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    pixels[y*w+x] = img.pixels[(y*img.height/h)*img.width+x*img.width/w];
+            img.width = w; img.height = h; img.pixels.swap(pixels);
+        }
+        map.textures.push_back(std::move(img));
+    };
     rows(path+"/WORLD.LVT",[&](const Row& r) {
         const auto& k = r.front();
         auto num = [&](int i){ return std::stoi(r.at(i)); };
@@ -443,20 +534,7 @@ Level mission(const std::string& directory, const std::string& name,int difficul
         else if (k == "PARALLAX") { map.parallaxU = real(1); map.parallaxV = real(2); }
         else if (k == "TEXTURE:")
         {
-            Image img = readPCX(path,"T"+std::to_string(map.textures.size())+".PCX");
-            // Resample the rare non-power-of-two source to a repeatable GL texture.
-            int w = 1, h = 1;
-            while (w < img.width && w < 512) w *= 2;
-            while (h < img.height && h < 512) h *= 2;
-            if (w != img.width || h != img.height)
-            {
-                std::vector<u8> pixels(w*h);
-                for (int y = 0; y < h; ++y)
-                    for (int x = 0; x < w; ++x)
-                        pixels[y*w+x] = img.pixels[(y*img.height/h)*img.width+x*img.width/w];
-                img.width = w; img.height = h; img.pixels.swap(pixels);
-            }
-            map.textures.push_back(std::move(img));
+            addTexture("T"+std::to_string(map.textures.size())+".PCX");
         }
         else if (k == "SECTOR")
         {
@@ -546,6 +624,58 @@ Level mission(const std::string& directory, const std::string& name,int difficul
             p->dz=(a.x-b.x)*k;
             p->origin=-(p->dx*a.x+p->dz*a.z);
         }
+    }
+    // Texture programs use zero-based instruction addresses, including RATE.
+    // Allocate a separate reference per surface. Breaking one pane must not
+    // change other windows that share its source texture.
+    std::map<int,std::vector<Animation::Command>> programs;
+    const size_t baseCount=map.textures.size();
+    int key=-1;
+    rows(path+"/ANIM.TXT",[&](const Row& row){
+        const auto& op=row[0];
+        if (op=="ANIM")
+        {
+            key=std::stoi(row.at(1));
+            require(size_t(key)<baseCount,"Bad animation texture");
+            return;
+        }
+        require(key>=0 && programs[key].size()<256,"Invalid ATX program");
+        auto& code=programs[key];
+        if (op=="FRAME")
+        {
+            require(row.at(1).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")==std::string::npos,"Bad animation frame");
+            code.push_back({Animation::Frame,int(map.textures.size()),{}});
+            addTexture(row[1]);
+        }
+        else if (op=="SOUND")
+        {
+            require(row.at(1).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")==std::string::npos,"Bad animation sound");
+            const auto wav=directory+"/story/"+row.at(1);
+            loadMovementSound(wav);
+            code.push_back({Animation::Sound,0,wav});
+        }
+        else if (op=="STOP") code.push_back({Animation::Stop,0,{}});
+        else if (op=="GOTO") code.push_back({Animation::Goto,std::stoi(row.at(1)),{}});
+        else if (op=="RATE") code.push_back({Animation::Rate,std::stoi(row.at(1)),{}});
+        else require(false,"Unknown animation op");
+    });
+    for (size_t i=0;i<map.sectors.size();++i)
+    {
+        const auto bind=[&](Surface& surface,u32 wall){
+            auto code=programs.find(surface.texture);
+            if (code==programs.end()) return;
+            Animation a{};
+            a.sector=int(i);
+            a.wall=wall;
+            a.texture=a.frame=surface.texture;
+            a.program=code->second;
+            a.advance();
+            surface.texture=int(map.textures.size()+map.animations.size());
+            map.animations.push_back(std::move(a));
+        };
+        auto& s=map.sectors[i];
+        bind(s.ground,0); bind(s.roof,0);
+        for (auto& w:s.walls) { bind(w.mid,w.id); bind(w.top,w.id); bind(w.bottom,w.id); }
     }
     std::map<std::string,Definition> types;
     rows(path+"/ACTORS.TXT",[&](const Row& r){

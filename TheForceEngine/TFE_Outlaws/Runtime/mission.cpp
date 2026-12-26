@@ -20,6 +20,41 @@ float number(const std::string& value)
 }
 bool morph(const std::string& type) { return type.find("MORPH_")==0; }
 }
+void Animation::advance(int target)
+{
+    if (target>=0)
+    {
+        if (size_t(target)>=program.size()) return;
+        pc=target;
+    }
+    stopped=false;
+    // A malformed branch must never hang the simulation.
+    for (size_t i=0;i<program.size() && size_t(pc)<program.size();i++)
+    {
+        const auto& cmd=program[pc++];
+        switch (cmd.op)
+        {
+            case Rate: rate=std::max(1,std::min(120,cmd.arg)); break;
+            case Goto: pc=cmd.arg; break;
+            case Sound: playMovementSound(cmd.sound,.55f); break;
+            case Stop: stopped=true; return;
+            case Frame:
+                frame=cmd.arg;
+                remaining=120/rate;
+                if (size_t(pc)<program.size() && program[pc].op==Stop)
+                {
+                    ++pc;
+                    stopped=true;
+                }
+                return;
+        }
+    }
+    stopped=true;
+}
+void Animation::update()
+{
+    if (!stopped && --remaining<=0) advance();
+}
 void Mission::read(Level& level,const std::string& assets)
 {
     const auto scriptFile=assets+level.mission+"/WORLD.INF";
@@ -190,6 +225,15 @@ void Mission::dispatch(Game& g,const Signal& s,int depth)
             wall=walls[index].id;
         }
     }
+    if (wall && names.count(name) && (s.verb=="NEXT_STOP" || s.verb=="GOTO_STOP"))
+    {
+        for (auto& anim:g.level.animations)
+            if (anim.sector==names.at(name) && anim.wall==wall)
+            {
+                if (s.verb=="GOTO_STOP") anim.advance(s.arg);
+                else if (anim.stopped) anim.advance();
+            }
+    }
     for (auto& a:actions)
     {
         if (a.name!=name || a.line!=wall) continue;
@@ -316,6 +360,7 @@ void Mission::apply(Game& g,Action& a,float delta)
 }
 void Mission::step(Game& g,bool use)
 {
+    for (auto& anim:g.level.animations) anim.update();
     if (timeout>0) timeout-=Game::tick;
     for (auto& t:g.targets)
     {

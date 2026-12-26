@@ -47,6 +47,7 @@ void enter(size_t index,bool carry=false)
     auto previous=std::move(game);
     if (previous) closeWorld();
     chapter=index;
+    credits=false;
     level=index==0 ? load(root) : mission(root,route.at(index-1),difficulty);
 
     game.reset(new Game(level,root));
@@ -122,19 +123,50 @@ void overlay()
     if (hud)
     {
         char label[80];
-        snprintf(label,sizeof(label),"HP %d",game->life);
-        text(6*scale,size.y-font-6*scale,label);
+        snprintf(label,sizeof(label),"%d HP",game->life);
+        text(42*scale,size.y-font-6*scale,label);
         const char* guns[]={"PISTOL","RIFLE","SHOTGUN","DOUBLE","SAWED OFF","DYNAMITE","KNIFE","GATLING","FISTS"};
         snprintf(label,sizeof(label),"%s  %d / %d",guns[game->gun],game->rounds,game->reserve);
         text(size.x-106*scale,size.y-font-6*scale,label);
         if (game->script.timeout>0) text(6*scale,6*scale,game->script.message.c_str());
     }
+    if (game->bagOpen)
+    {
+        static const std::pair<int,const char*> items[]={
+            {80,"Badge"},{81,"Doctor bag"},{84,"Rifle scope"},{100,"Iron key"},{101,"Brass key"},
+            {102,"Steel key"},{103,"Square key A"},{104,"Square key B"},{105,"Square key C"},
+            {106,"Square key D"},{107,"Square key E"},{108,"Round key"},{109,"Ink"},
+            {110,"Shovel"},{111,"Crowbar"},{112,"Gear"},{117,"Gold bar"},{118,"Gold sack"}};
+        int count=0;
+        const auto& bag=game->script.inventory;
+        for (auto item:items) count+=bag.count(item.first) && bag.at(item.first)>0;
+        const float row=font*1.25f;
+        list->AddRectFilled({3.f*scale,21.f*scale},{121.f*scale,28.f*scale+row*(1+count)},IM_COL32(22,14,9,218));
+        text(8*scale,24*scale,count ? "INVENTORY" : "INVENTORY EMPTY");
+        float y=24*scale;
+        for (auto item:items)
+        {
+            if (!bag.count(item.first) || bag.at(item.first)<=0) continue;
+            char label[48];
+            snprintf(label,sizeof(label),"%s  x%d",item.second,bag.at(item.first));
+            text(8*scale,y+=row,label);
+        }
+    }
     const char* status=!game->life ? "USE TO RESTART" : game->finished ? "MISSION COMPLETE" :
                        game->paused ? "PAUSED" : nullptr;
     if (status) text(size.x*.5f-strlen(status)*font*.25f,size.y*.35f,status);
+    if (game->scoped && !game->mapVisible)
+    {
+        ImVec2 center{size.x*.5f,size.y*.5f};
+        const float radius=size.y*.44f;
+        const auto color=IM_COL32(20,14,9,230);
+        list->AddCircle(center,radius,color,64,5);
+        list->AddLine({center.x-radius,center.y},{center.x+radius,center.y},color,1.5f);
+        list->AddLine({center.x,center.y-radius},{center.x,center.y+radius},color,1.5f);
+    }
     if (game->mapVisible)
     {
-        const auto point=[&](Vec2f p){return ImVec2(size.x*.5f+2*(p.x-game->eye.x),size.y*.5f-2*(p.z-game->eye.z));};
+        const auto point=[&](Vec2f p){return ImVec2(size.x*.5f+game->mapZoom*(p.x-game->eye.x),size.y*.5f-game->mapZoom*(p.z-game->eye.z));};
         list->AddRectFilled({0,0},size,IM_COL32(18,12,8,190));
         list->PushClipRect({0,0},size);
         for (const auto& room:level.sectors)
@@ -156,12 +188,25 @@ Input controls()
     in.forward=down(IADF_FORWARD)-down(IADF_BACKWARD)+inputMapping_getAnalogAxis(AA_MOVE);
     in.right=down(IADF_STRAFE_RT)-down(IADF_STRAFE_LT)+inputMapping_getAnalogAxis(AA_STRAFE);
     in.turn=down(IADF_TURN_RT)-down(IADF_TURN_LT)+inputMapping_getAnalogAxis(AA_LOOK_HORZ);
-    in.look=down(IADF_LOOK_UP)-down(IADF_LOOK_DN)-inputMapping_getAnalogAxis(AA_LOOK_VERT);
+    in.look=down(IADF_LOOK_UP)-down(IADF_LOOK_DN)+inputMapping_getAnalogAxis(AA_LOOK_VERT);
     in.run=down(IADF_RUN);
     in.crouch=down(IADF_CROUCH);
     in.jump=down(IADF_JUMP);
     in.fire=down(IADF_PRIMARY_FIRE);
-    in.reload=down(IADF_SECONDARY_FIRE)||keyDown(KEY_R);
+    in.alternate=down(IADF_SECONDARY_FIRE);
+    in.reload=down(IADF_GAS_MASK_TOGGLE)||keyDown(KEY_R);
+    if (pressed(IADF_HEAD_LAMP_TOGGLE)) game->bagOpen=!game->bagOpen;
+    if (pressed(IADF_NIGHT_VISION_TOG))
+    {
+        if (game->gun!=LongRifle) game->script.notify("SELECT THE RIFLE");
+        else if (!game->script.inventory[84]) game->script.notify("SCOPE REQUIRED");
+        else game->scoped=!game->scoped;
+    }
+    if (game->mapVisible)
+    {
+        if (pressed(IADF_MAP_ZOOM_IN)) game->mapZoom=std::min(16.f,game->mapZoom*1.5f);
+        if (pressed(IADF_MAP_ZOOM_OUT)) game->mapZoom=std::max(.25f,game->mapZoom/1.5f);
+    }
     in.use=down(IADF_USE);
     if (pressed(IADF_CYCLEWPN_NEXT)) game->cycle(1);
     if (pressed(IADF_CYCLEWPN_PREV)) game->cycle(-1);
@@ -169,8 +214,14 @@ Input controls()
     for (int i=0;i<WeaponCount;i++) if (pressed(InputAction(IADF_WEAPON_1+i))) game->select(slots[i]);
     s32 dx=0,dy=0;
     getMouseMove(&dx,&dy);
-    game->eye.yaw+=dx*.12f*inputMapping_getHorzMouseSensitivity();
-    game->eye.pitch=std::max(-85.f,std::min(85.f,game->eye.pitch-dy*.12f*inputMapping_getVertMouseSensitivity()));
+    const float rate=game->scoped ? .4f : 1.f;
+    in.turn*=rate;
+    in.look*=rate;
+    if (pressed(IADF_CENTER_VIEW)) game->eye.pitch=0;
+    const auto mode=inputMapping_get()->mouseMode;
+    if (mode!=MMODE_NONE) game->eye.yaw+=dx*.12f*rate*inputMapping_getHorzMouseSensitivity();
+    if (mode==MMODE_LOOK)
+        game->eye.pitch=std::max(-85.f,std::min(85.f,game->eye.pitch-dy*.12f*rate*inputMapping_getVertMouseSensitivity()));
     return in;
 }
 }
@@ -204,7 +255,7 @@ bool Outlaws::runGame(s32 count,const char* argv[],Stream* stream)
         }
         checking=false;
         checkFrame=0;
-        bool showIntro=count==1 && !stream;
+        bool showIntro=count<=1 && !stream;
         bool movieTest=false,rangeCheck=false,paused=false;
         difficulty=1;
         size_t start=route.empty() ? 0 : 1;
@@ -223,7 +274,7 @@ bool Outlaws::runGame(s32 count,const char* argv[],Stream* stream)
         {
             u32 header[4]={};
             if (stream->readBuffer(header,sizeof(header))!=sizeof(header) || header[0]!=0x4f4c5446 ||
-                header[1]!=4 || header[2]>route.size() || header[3]>2) return false;
+                header[1]!=5 || header[2]>route.size() || header[3]>2) return false;
             start=header[2];
             difficulty=header[3];
         }
@@ -242,6 +293,7 @@ bool Outlaws::runGame(s32 count,const char* argv[],Stream* stream)
         menuChapter=chapter;
         menuDifficulty=difficulty;
         menuRow=0;
+        game->hudVisible=hud;
         if (game->paused) TFE_Audio::pause(); else TFE_Audio::resume();
         reticle_enable(!game->paused);
         if (movieTest) Media::movie(root,"RAM");
@@ -260,7 +312,7 @@ bool Outlaws::serializeGameState(Stream* stream,const char*,bool write)
 {
     if (!write) return runGame(0,nullptr,stream);
     if (!canSave()) return false;
-    const u32 header[]={0x4f4c5446,4,u32(chapter),u32(difficulty)};
+    const u32 header[]={0x4f4c5446,5,u32(chapter),u32(difficulty)};
     stream->writeBuffer(header,sizeof(header));
     game->serialize(*stream,true);
     return true;
@@ -274,8 +326,9 @@ void Outlaws::loopGame()
             Media::frame(float(TFE_System::getDeltaTime()))) return;
         Media::stop();
         TFE_Jedi::render_setResolution(true);
-        reticle_enable(true);
-        if (!credits) Media::music(root,level.mission);
+        reticle_enable(!game->paused);
+        if (game->paused) TFE_Audio::pause();
+        else if (!credits) Media::music(root,level.mission);
     }
     Media::pump();
     if (checking)
@@ -322,6 +375,7 @@ void Outlaws::loopGame()
         return;
     }
     if (pressed(IADF_HUD_TOGGLE)) hud=!hud;
+    game->hudVisible=hud;
     if (!game->paused && pressed(IADF_AUTOMAP)) game->mapVisible=!game->mapVisible;
     if (pressed(IADF_PAUSE)||pressed(IADF_MENU_TOGGLE))
     {
@@ -356,7 +410,14 @@ void Outlaws::loopGame()
             const size_t transition=chapter;
             credits=chapter>=route.size();
             if (!credits) enter(chapter+1,true);
-            else game->paused=true;
+            else
+            {
+                game->finished=false;
+                game->paused=true;
+                menuRow=4;
+                menuChapter=route.empty() ? 0 : 1;
+                menuDifficulty=difficulty;
+            }
             if (transition<movies.size() && Media::movie(root,movies[transition])) return;
         }
     }

@@ -17,6 +17,7 @@
 #include <cstring>
 #include <stdexcept>
 
+namespace TFE_Jedi { extern Mat4 s_cameraProj; }
 namespace TFE_Outlaws
 {
 using namespace TFE_Jedi;
@@ -82,7 +83,8 @@ SecObject projectile{};
 int projectileRoom=-1;
 std::vector<Bitmap> textures;
 std::vector<TextureData*> refs;
-std::array<std::array<Bitmap,6>,WeaponCount> weapons;
+std::array<std::vector<Bitmap>,WeaponCount> weapons;
+std::vector<Sprite> meter,heart;
 u32 palette[256];
 u8 colors[32*256],ramp[128];
 fixed16_16 fx(float v) { return floatToFixed16(v); }
@@ -191,10 +193,18 @@ void openWorld(Game& g)
         textures[i].assign(image.width,image.height,image.pixels,true);
         refs.push_back(&textures[i].tex);
     }
-    for (int i=0;i<WeaponCount;i++) for (int j=0;j<6;j++)
+    for (const auto& anim:map.animations) refs.push_back(&textures[anim.frame].tex);
+    for (int i=0;i<WeaponCount;i++)
     {
-        const auto& s=g.guns[i].frames[j];
-        weapons[i][j].assign(s.width,s.height,s.pixels,true);
+        const auto& bank=g.guns[i].poses.frames;
+        weapons[i].resize(bank.size());
+        for (size_t j=0;j<bank.size();++j)
+            weapons[i][j].assign(bank[j].width,bank[j].height,bank[j].pixels,true);
+    }
+    if (meter.empty())
+    {
+        meter=spriteBank(g.directory,"INTNERGY.NWX",22);
+        heart=spriteBank(g.directory,"INTHEART.NWX",3);
     }
     sectors.resize(map.sectors.size());
     rooms.resize(sectors.size());
@@ -307,6 +317,8 @@ void openWorld(Game& g)
 void draw(Game& g)
 {
     if (render_setResolution()) vfb_setPalette(palette);
+    for (size_t i=0;i<g.level.animations.size();++i)
+        refs[textures.size()+i]=&textures[g.level.animations[i].frame].tex;
     updateGeometry(g,false);
     auto refresh=[](int room){
         auto& s=sectors[room];
@@ -361,15 +373,30 @@ void draw(Game& g)
     const auto& c=g.eye;
     beginRender();
     renderer_computeCameraTransform(sector,c.pitch*16384/360,c.yaw*16384/360,fx(c.x),fx(-c.y),fx(c.z));
+    if (g.scoped)
+    {
+        s_cameraProj.m0.x*=2.5f;
+        s_cameraProj.m1.y*=2.5f;
+    }
     u8* screen=vfb_getCpuBuffer();
     drawWorld(screen,sector,colors,ramp);
     DrawRect clip{0,0,639,399};
-    const int frame=g.loading>0 ? 5 : g.cooldown>0 ? 1 : 0;
+    const int frame=g.weaponFrame();
     auto& tex=weapons[g.gun][frame].tex;
-    const auto& art=g.guns[g.gun].frames[frame];
+    const auto& art=g.guns[g.gun].poses.frames[frame];
     const int base=g.gun ? art.height+art.pivotY-(g.gun==1 ? 50 : 0) : 145;
-    PinedraGpu::weapon(&tex,&clip,320+art.pivotX*2/3,400-(base-art.pivotY)*5/9,
+    if (!g.scoped) PinedraGpu::weapon(&tex,&clip,320+art.pivotX*2/3,400-(base-art.pivotY)*5/9,
                        fx(2.f/3),fx(5.f/9),nullptr,screen);
+    if (g.hudVisible && !g.paused)
+    {
+        auto blit=[&](Sprite& s,int x,int y){
+            ScreenImage image{s.width,s.height,s.pixels.data(),JBool(1),JBool(0)};
+            PinedraGpu::hud(&image,&clip,x,y,fx(1),fx(1),screen);
+        };
+        // The life bank stores 0 ... 95 in steps of five and a skull.
+        Sprite& health=!g.life ? meter[21] : g.life>=100 ? heart[0] : meter[std::max(1,g.life/5)];
+        blit(health,4,19);
+    }
     PinedraGpu::setFlash(int(g.hurt*32),0,0);
     endRender();
     vfb_swap();

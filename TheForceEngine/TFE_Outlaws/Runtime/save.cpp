@@ -82,6 +82,14 @@ void Game::serialize(Stream& stream,bool write)
             TFE_Polygon::computePolygonBounds(&s.shape);
         }
     }
+    ar.match(level.animations.size());
+    for (auto& a:level.animations)
+    {
+        ar(a.frame,a.pc,a.rate,a.remaining,a.stopped);
+        if (size_t(a.frame)>=level.textures.size() || size_t(a.pc)>a.program.size() ||
+            a.rate<1 || a.rate>120 || a.remaining>120 || a.remaining<0)
+            throw std::runtime_error("Invalid animation state");
+    }
     for (auto& a:script.actions)
     {
         ar(a.current,a.goal,a.value,a.wait,a.enabled,a.active);

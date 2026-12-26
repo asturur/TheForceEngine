@@ -2891,6 +2891,25 @@ namespace TFE_FrontEndUI
 				ImGui::Separator();
 
 				ImGui::PushFont(s_dialogFont);
+#ifdef TFE_OUTLAWS
+				ImGui::LabelText("##ConfigLabel", "Outlaws");
+				ImGui::PopFont();
+				inputMapping("Menu Toggle", IADF_MENU_TOGGLE);
+				inputMapping("Pause", IADF_PAUSE);
+				inputMapping("Doctor Bag", IADF_PDA_TOGGLE);
+				inputMapping("Inventory", IADF_HEAD_LAMP_TOGGLE);
+				inputMapping("Rifle Scope", IADF_NIGHT_VISION_TOG);
+				inputMapping("Reload", IADF_GAS_MASK_TOGGLE);
+				inputMapping("HUD Toggle", IADF_HUD_TOGGLE);
+				inputMapping("Previous Weapon", IADF_CYCLEWPN_PREV);
+				inputMapping("Next Weapon", IADF_CYCLEWPN_NEXT);
+				inputMapping("Automap", IADF_AUTOMAP);
+				inputMapping("Map Zoom In", IADF_MAP_ZOOM_IN);
+				inputMapping("Map Zoom Out", IADF_MAP_ZOOM_OUT);
+				ImGui::Separator();
+				ImGui::PushFont(s_dialogFont);
+				ImGui::LabelText("##ConfigLabel", "Movement");
+#else
 				ImGui::LabelText("##ConfigLabel", "Dark Forces - General");
 				ImGui::PopFont();
 
@@ -2942,6 +2961,7 @@ namespace TFE_FrontEndUI
 
 				ImGui::PushFont(s_dialogFont);
 				ImGui::LabelText("##ConfigLabel", "Dark Forces - Player");
+#endif
 				ImGui::PopFont();
 
 				inputMapping("Forward",           IADF_FORWARD);
@@ -2954,7 +2974,9 @@ namespace TFE_FrontEndUI
 				inputMapping("Look Down",         IADF_LOOK_DN);
 				inputMapping("Center View",       IADF_CENTER_VIEW);
 				inputMapping("Run",               IADF_RUN);
+#ifndef TFE_OUTLAWS
 				inputMapping("Walk Slowly",       IADF_SLOW);
+#endif
 				inputMapping("Crouch",            IADF_CROUCH);
 				inputMapping("Jump",              IADF_JUMP);
 				inputMapping("Use",               IADF_USE);
@@ -2962,6 +2984,17 @@ namespace TFE_FrontEndUI
 				inputMapping("Primary Fire",      IADF_PRIMARY_FIRE);
 				inputMapping("Secondary Fire",    IADF_SECONDARY_FIRE);
 #endif
+#ifdef TFE_OUTLAWS
+				inputMapping("Fists", IADF_WEAPON_1);
+				inputMapping("Pistol", IADF_WEAPON_2);
+				inputMapping("Rifle", IADF_WEAPON_3);
+				inputMapping("Shotgun", IADF_WEAPON_4);
+				inputMapping("Double Barrel", IADF_WEAPON_5);
+				inputMapping("Sawed Off", IADF_WEAPON_6);
+				inputMapping("Dynamite", IADF_WEAPON_7);
+				inputMapping("Knife", IADF_WEAPON_8);
+				inputMapping("Gatling Gun", IADF_WEAPON_9);
+#else
 				inputMapping("Fists",             IADF_WEAPON_1);
 				inputMapping("Bryar Pistol",      IADF_WEAPON_2);
 				inputMapping("E-11 Blaster",      IADF_WEAPON_3);
@@ -2972,6 +3005,7 @@ namespace TFE_FrontEndUI
 				inputMapping("Mortar Gun",        IADF_WEAPON_8);
 				inputMapping("Concussion Rifle",  IADF_WEAPON_9);
 				inputMapping("Assault Cannon",    IADF_WEAPON_10);
+#endif
 								
 #ifdef TFE_PINEDRA
 				ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));

@@ -86,8 +86,28 @@ struct Sprite
 // A negative frame selects the initial pose in the first NWX sequence.
 Sprite sprite(const std::string& directory, const std::string& file, int frame = -1);
 
+struct Poses
+{
+    std::vector<Sprite> frames;
+    std::array<std::vector<int>,4> tracks;
+};
+Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores);
+std::vector<Sprite> spriteBank(const std::string& directory,const std::string& file,int count);
+
+struct Animation
+{
+    enum Op { Rate,Frame,Sound,Stop,Goto };
+    struct Command { Op op; int arg; std::string sound; };
+    std::vector<Command> program;
+    int sector,texture,frame,pc=0,rate=1,remaining=0;
+    u32 wall;
+    bool stopped=false;
+    void advance(int target=-1);
+    void update();
+};
 struct Level
 {
+    std::vector<Animation> animations;
     std::vector<Sector> sectors;
     std::vector<Image> textures, palettes, colormaps;
     std::vector<Placement> objects;
