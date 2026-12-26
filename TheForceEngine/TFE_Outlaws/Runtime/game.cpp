@@ -853,6 +853,44 @@ void Game::pellet(float yaw, float pitch,bool alternate)
     }
 }
 
+void Game::use()
+{
+    // A doorway can include a narrow threshold sector before the leaf.
+    // Notify the far side even for a closed door, but never reach through it.
+    const Point origin{eye.x,eye.z};
+    const Point ray{std::sin(eye.yaw*radians),std::cos(eye.yaw*radians)};
+    const float y=feet+.75f*body;
+    int room=sector;
+    float start=0;
+    std::fill(seen.begin(),seen.end(),0);
+    seen[room]=true;
+    script.event(*this,room,0,16|16384);
+    for (size_t hop=0;hop<level.sectors.size();++hop)
+    {
+        const auto& from=level.sectors[room];
+        const Wall* hit=nullptr;
+        float limit=5;
+        for (size_t j=0;j<from.walls.size();++j)
+        {
+            const float t=Segment(from,j).exit(origin,ray);
+            if (t>=start && t<=limit) { limit=t; hit=&from.walls[j]; }
+        }
+        if (!hit) break;
+        script.event(*this,room,hit->id,16);
+        if (hit->next<0) break;
+        const float x=eye.x+limit*ray.x,z=eye.z+limit*ray.z;
+        const int open=opening(*hit,x,y,z);
+        const int next=open<0 ? hit->next : open;
+        const auto& to=level.sectors[next];
+        script.event(*this,next,to.walls[hit->reverse(next)].id,32);
+        if (!seen[next]) script.event(*this,next,0,32|16384);
+        seen[next]=true;
+        if (open<0) break;
+        room=next;
+        start=limit+.00001f;
+    }
+}
+
 void Game::step(const Input& input)
 {
     if (paused || finished || life<=0) return;
@@ -1603,6 +1641,32 @@ void Game::storyTest()
         masked.textures.push_back({2,1,{8,0},{}});
         check(covered(masked,from,gate,1,0,0,0) && !covered(masked,from,gate,1,.15f,0,0),
               "Masked wall did not distinguish cover from holes");
+        // Hideout 49 is an unnamed LVT door. From the far side the ray
+        // crosses 358 -> 88 -> 348 before it touches the panel.
+        const auto originalEye=eye;
+        const int originalSector=sector;
+        const float originalFeet=feet;
+        const auto& leaf=level.sectors[49];
+        const auto& edge=leaf.shape.edge.front();
+        const auto& tip=leaf.shape.vtx[edge.i1];
+        const auto closed=tip;
+        sector=358;
+        feet=-2;
+        eye={634,3.49f,230,-90,0};
+        for (int i=0;i<320;++i) script.step(*this,true);
+        const auto& neighbor=level.sectors[348].shape;
+        const auto& mirror=neighbor.vtx[neighbor.edge[leaf.walls[0].mirror].i0];
+        check(tip.x<624 && std::hypot(tip.x-mirror.x,tip.z-mirror.z)<.001f,
+              "Use through threshold failed to swing both door faces");
+        script.step(*this,false);
+        sector=348;
+        eye={627,3.49f,230,0,0};
+        script.step(*this,true);
+        for (int i=0;i<160;++i) script.step(*this,false);
+        check(std::hypot(tip.x-closed.x,tip.z-closed.z)<.001f,"Use failed to close hinged door");
+        eye=originalEye;
+        sector=originalSector;
+        feet=originalFeet;
         const int room=script.names.at("MHBRASS");
         script.event(*this,room,0,32);
         check(!script.notices.empty() && script.notices.back().text==script.messages.at(801),"No locked-door feedback");

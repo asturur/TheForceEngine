@@ -38,15 +38,18 @@ struct Archive
     void camera(Camera& c) { (*this)(c.x,c.y,c.z,c.yaw,c.pitch); }
 };
 }
-void Game::serialize(Stream& stream,bool write,bool legacy)
+void Game::serialize(Stream& stream,bool write,u32 version)
 {
     Archive ar{stream,write};
     ar.match(level.sectors.size());
     ar.match(targets.size());
-    ar.match(script.actions.size());
+    // Older saves end after the INF actions. The appended map doors
+    // retain their initial closed state when loading those saves.
+    const u32 actionCount=version<7 ? script.authoredCount : script.actions.size();
+    ar.match(actionCount);
     ar.camera(eye);
     ar(sector,gun,rounds,reserve,life,hits,defeated);
-    if (legacy)
+    if (version==5)
     {
         // Old saves applied damage immediately. Resume idle to avoid replaying a shot.
         float cooldown=0,loading=0;
@@ -112,8 +115,9 @@ void Game::serialize(Stream& stream,bool write,bool legacy)
             a.rate<1 || a.rate>120 || a.remaining>120 || a.remaining<0)
             throw std::runtime_error("Invalid animation state");
     }
-    for (auto& a:script.actions)
+    for (u32 i=0;i<actionCount;++i)
     {
+        auto& a=script.actions[i];
         ar(a.current,a.goal,a.value,a.wait,a.enabled,a.active);
         if ((!a.stops.empty() && (size_t(a.current)>=a.stops.size() || size_t(a.goal)>=a.stops.size())) ||
             (a.stops.empty() && a.active)) throw std::runtime_error("Invalid INF stop");

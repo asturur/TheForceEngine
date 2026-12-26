@@ -241,13 +241,13 @@ bool Outlaws::runGame(s32 count,const char* argv[],Stream* stream)
             if (!strcmp(argv[i],"--gallery")) start=0;
             for (size_t j=0;j<route.size();j++) if (argv[i]==route[j]) start=j+1;
         }
-        bool legacy=false;
+        u32 version=Game::saveVersion;
         if (stream)
         {
             u32 header[4]={};
             if (stream->readBuffer(header,sizeof(header))!=sizeof(header) || header[0]!=0x4f4c5446 ||
-                (header[1]!=5 && header[1]!=6) || header[2]>route.size() || header[3]>2) return false;
-            legacy=header[1]==5;
+                (header[1]<5 || header[1]>Game::saveVersion) || header[2]>route.size() || header[3]>2) return false;
+            version=header[1];
             start=header[2];
             difficulty=header[3];
         }
@@ -261,7 +261,7 @@ bool Outlaws::runGame(s32 count,const char* argv[],Stream* stream)
             for (int i=0;i<180;i++) game->step({});
             game->paused=true;
         }
-        if (stream) game->serialize(*stream,false,legacy);
+        if (stream) game->serialize(*stream,false,version);
         if (paused) game->paused=true;
         menuChapter=chapter;
         menuDifficulty=difficulty;
@@ -285,7 +285,7 @@ bool Outlaws::serializeGameState(Stream* stream,const char*,bool write)
 {
     if (!write) return runGame(0,nullptr,stream);
     if (!canSave()) return false;
-    const u32 header[]={0x4f4c5446,6,u32(chapter),u32(difficulty)};
+    const u32 header[]={0x4f4c5446,Game::saveVersion,u32(chapter),u32(difficulty)};
     stream->writeBuffer(header,sizeof(header));
     game->serialize(*stream,true);
     return true;

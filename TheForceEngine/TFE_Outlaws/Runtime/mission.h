@@ -24,6 +24,7 @@ struct Mission
     };
     struct Vertex { int sector,index; Vec2f base; };
     std::vector<Action> actions;
+    u32 authoredCount=0;
     std::map<int,std::vector<Vertex>> movers;
     std::map<std::string,int> names;
     std::map<int,int> inventory;

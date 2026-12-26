@@ -94,8 +94,10 @@ struct Game
     Game(Level& map, const std::string& directory);
     void reset(const Camera& start);
     void step(const Input& input);
+    void use();
     void test();
-    void serialize(Stream& stream,bool write,bool legacy=false);
+    static constexpr u32 saveVersion=7;
+    void serialize(Stream& stream,bool write,u32 version=saveVersion);
 
 private:
     struct Motion

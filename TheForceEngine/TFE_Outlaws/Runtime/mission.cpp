@@ -163,6 +163,31 @@ void Mission::read(Level& level,const std::string& assets)
         }
     }
     finishClient();
+
+    // WORLD.LVT supplies hinged doors that have no corresponding INF item.
+    // Append them in map order to preserve authored action indices in saves.
+    authoredCount=actions.size();
+    constexpr u32 hinged=0x100, reverseSwing=0x200;
+    for (size_t i=0;i<level.sectors.size();++i)
+    {
+        const auto& room=level.sectors[i];
+        if (!(room.flags&hinged) || room.shape.edge.empty()) continue;
+        const auto pivot=room.shape.vtx[room.shape.edge.front().i0];
+        actions.emplace_back();
+        auto& door=actions.back();
+        door.name=room.name;
+        door.sector=i;
+        door.type="MORPH_SPIN2";
+        door.mask=48;
+        door.cx=pivot.x;
+        door.cz=pivot.z;
+        door.speed=70;
+        door.stops={{0,-1},{room.flags&reverseSwing ? -85.f : 85.f,-1}};
+        door.sounds[0]=assets+"DOOR"+std::to_string(1+i%5)+".WAV";
+        door.sounds[2]=assets+"DOORCLS.WAV";
+        loadMovementSound(door.sounds[0]);
+        loadMovementSound(door.sounds[2]);
+    }
     for (auto& action:actions)
     {
         if (action.sector<0) continue;
@@ -179,7 +204,7 @@ void Mission::read(Level& level,const std::string& assets)
         for (size_t j=0;j<s.walls.size();j++)
         {
             const auto& w=s.walls[j];
-            if (!(w.flags&64)) continue;
+            if (!(s.flags&hinged) && !(w.flags&64)) continue;
             const auto edge=s.shape.edge[j];
             points.emplace(action.sector,edge.i0);
             points.emplace(action.sector,edge.i1);
@@ -355,7 +380,7 @@ void Mission::apply(Game& g,Action& a,float delta)
         if (a.type.find("SPIN")!=std::string::npos)
         {
             const float dx=v.base.x-a.cx,dz=v.base.z-a.cz;
-            p={a.cx+cs*dx+sn*dz,a.cz+cs*dz-sn*dx};
+            p={a.cx+cs*dx-sn*dz,a.cz+cs*dz+sn*dx};
         }
         else p={v.base.x+a.value*std::sin(a.angle),v.base.z+a.value*std::cos(a.angle)};
         room.moved=true;
@@ -412,33 +437,7 @@ void Mission::step(Game& g,bool use)
         t.health=0;
         g.effects|=1u<<Switch;
     }
-    if (use && !usingDoor)
-    {
-        const auto& room=g.level.sectors[g.sector];
-        const float dx=std::sin(g.eye.yaw*radians),dz=std::cos(g.eye.yaw*radians);
-        float near=9;
-        const Wall* hit=nullptr;
-        for (size_t i=0;i<room.walls.size();i++)
-        {
-            auto e=room.shape.edge[i];
-            auto p=room.shape.vtx[e.i0],q=room.shape.vtx[e.i1];
-            const float x=q.x-p.x,z=q.z-p.z,det=dx*z-dz*x;
-            if (std::abs(det)<.00001f) continue;
-            const float px=p.x-g.eye.x,pz=p.z-g.eye.z;
-            const float t=(px*z-pz*x)/det,u=(px*dz-pz*dx)/det;
-            if (t>=0 && t<near && u>=0 && u<=1) { near=t; hit=&room.walls[i]; }
-        }
-        event(g,g.sector,0,16|16384);
-        if (hit)
-        {
-            event(g,g.sector,hit->id,48);
-            if (hit->next>=0)
-            {
-                event(g,hit->next,0,32|16384);
-                event(g,hit->next,g.level.sectors[hit->next].walls[hit->mirror].id,48);
-            }
-        }
-    }
+    if (use && !usingDoor) g.use();
     usingDoor=use;
     for (auto& a:actions)
     {
