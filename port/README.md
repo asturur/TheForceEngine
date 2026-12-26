@@ -17,4 +17,6 @@ Press Start to pause, Select to open options, and F10 to switch renderers. In me
 
 Under **Graphics → Lasers**, **Normal** (default) uses the original red and green bolt models. **Cool** draws a white core with a coloured halo and tapered tail. It works independently of bloom and dynamic lighting. The game saves the selection on normal exit.
 
+In **Graphics**, **Weapon filtering** and **HUD filtering** each offer **Nearest** (default) or **Bilinear**. HUD filtering includes the numbers drawn into the panels. Message text stays sharp, and the panels retain their integer scale. Under **Crosshair**, choose **Thickness → Thin** for finer lines at the same size, or **Normal** for the original artwork.
+
 Run the audio checks with `bash port/test-opl3.sh`. The Pinedra code follows the engine licence. See port/imgui and port/licenses for third-party notices.

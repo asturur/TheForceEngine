@@ -473,6 +473,9 @@ namespace TFE_Settings
 		writeKeyValue_Int(settings, "hdmiMode", s_graphicsSettings.hdmiMode);
 		writeKeyValue_Int(settings, "hudPixelScale", s_graphicsSettings.hudPixelScale);
 		writeKeyValue_Bool(settings, "msaa", s_graphicsSettings.msaa);
+		writeKeyValue_Bool(settings, "weaponBilinear", s_graphicsSettings.weaponBilinear);
+		writeKeyValue_Bool(settings, "hudBilinear", s_graphicsSettings.hudBilinear);
+		writeKeyValue_Bool(settings, "thinReticle", s_graphicsSettings.thinReticle);
 		writeKeyValue_Bool(settings, "coolLasers", s_graphicsSettings.coolLasers);
 		writeKeyValue_Bool(settings, "dynamicLighting", s_graphicsSettings.dynamicLighting);
 		writeKeyValue_Bool(settings, "lightActors", s_graphicsSettings.lightActors);
@@ -926,6 +929,18 @@ namespace TFE_Settings
 		else if (strcasecmp("hudPixelScale", key) == 0)
 		{
 			s_graphicsSettings.hudPixelScale = parseInt(value);
+		}
+		else if (strcasecmp("weaponBilinear", key) == 0)
+		{
+			s_graphicsSettings.weaponBilinear = parseBool(value);
+		}
+		else if (strcasecmp("hudBilinear", key) == 0)
+		{
+			s_graphicsSettings.hudBilinear = parseBool(value);
+		}
+		else if (strcasecmp("thinReticle", key) == 0)
+		{
+			s_graphicsSettings.thinReticle = parseBool(value);
 		}
 		else if (strcasecmp("coolLasers", key) == 0)
 		{

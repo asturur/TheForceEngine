@@ -73,6 +73,9 @@ struct TFE_Settings_Graphics
 	s32 hudPixelScale = 2;
 	bool msaa = true;
 	bool coolLasers = false;
+	bool thinReticle = false;
+	bool weaponBilinear = false;
+	bool hudBilinear = false;
 	bool dynamicLighting = false;
 	bool lightActors = false;
 	bool smoothLighting = false;
