@@ -1302,7 +1302,13 @@ namespace TFE_Jedi
 	{
 		const f32 side0 = (w0.x - p0.x)*(p1.z - p0.z) - (w0.z - p0.z)*(p1.x - p0.x);
 		const f32 side1 = (w1.x - p0.x)*(p1.z - p0.z) - (w1.z - p0.z)*(p1.x - p0.x);
+#ifdef TFE_OUTLAWS
+		// A near-side wall touching the portal at one vertex can otherwise
+		// occlude the whole upper storey in the horizontal segment buffer.
+		return side0 < 0.f || side1 < 0.f;
+#else
 		return side0 <= c_wallPlaneEps || side1 <= c_wallPlaneEps;
+#endif
 	}
 		
 	void addPortalAsSky(RSector* curSector, RWall* wall)
@@ -1355,12 +1361,22 @@ namespace TFE_Jedi
 		GPUCachedSector* cached = &s_cachedSectors[curSector->index];
 		cached->builtFrame = s_gpuFrame;
 
+#ifdef TFE_OUTLAWS
+		// Use the original wall for a stable plane even for a clipped portal.
+		Vec2f entry0 = p0, entry1 = p1;
+		if (portalWall)
+		{
+			entry0 = { fixed16ToFloat(portalWall->w0->x), fixed16ToFloat(portalWall->w0->z) };
+			entry1 = { fixed16ToFloat(portalWall->w1->x), fixed16ToFloat(portalWall->w1->z) };
+		}
+#else
 		// Compute the "minimum Z" of the portal in 2D for culling in order to emulate the software renderer.
 		// This is the "loose" portal near plane culling that Dark Forces uses - without emulating it the visuals
 		// will break in various areas in the vanilla levels (and mods).
 		const f32 pz0 = (p0.x - s_cameraPos.x) * s_cameraDirXZ.x + (p0.z - s_cameraPos.z) * s_cameraDirXZ.z;
 		const f32 pz1 = (p1.x - s_cameraPos.x) * s_cameraDirXZ.x + (p1.z - s_cameraPos.z) * s_cameraDirXZ.z;
 		const f32 portalMinZ = min(pz0, pz1);
+#endif
 
 		// Portal range, all segments must be clipped to this.
 		// The actual clip vertices are p0 and p1.
@@ -1419,6 +1435,9 @@ namespace TFE_Jedi
 				continue;
 			}
 
+#ifdef TFE_OUTLAWS
+			if (!initSector && !isWallInFrontOfPlane({ x0, z0 }, { x1, z1 }, entry0, entry1))
+#else
 			// Emulate software culling based on portal min Z.
 			// Note that this can be problematic when looking up and down with proper perspective, which is why
 			// it is only enabled if portal min Z > 1
@@ -1430,6 +1449,7 @@ namespace TFE_Jedi
 			}
 			// If that fails (invalid portal min Z), fall back to the portal plane test.
 			else if (!initSector && !isWallInFrontOfPlane({ x0, z0 }, { x1, z1 }, p0, p1))
+#endif
 			{
 				continue;
 			}
@@ -1491,9 +1511,9 @@ namespace TFE_Jedi
 				portalY1 = fixed16ToFloat(openBot);
 
 #ifdef TFE_OUTLAWS
-                // The second opening or the high end of a slope may be visible
-                // even if the primary opening is shut at the hinge.
-                if (TFE_Outlaws::secondPortal(curSector->index,w)>=0) isPortal=true;
+                // Only flat, single openings can be rejected from the base
+                // heights. traversal_addPortals clips the others at both ends.
+                if (TFE_Outlaws::complexOpening(curSector->index,w,next->index)) isPortal=true;
                 else
 #endif
 				if (openSize > 0)

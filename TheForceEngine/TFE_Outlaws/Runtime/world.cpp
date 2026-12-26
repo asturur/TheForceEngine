@@ -164,6 +164,12 @@ int secondPortal(int index,int wall)
 {
     return activeMap->sectors[index].walls[wall].alternate;
 }
+bool complexOpening(int index,int wall,int next)
+{
+    const Sector& a=activeMap->sectors[index];
+    const Sector& b=activeMap->sectors[next];
+    return a.walls[wall].alternate>=0 || a.lower.angle || a.upper.angle || b.lower.angle || b.upper.angle;
+}
 float planeY(int index,bool floor,float x,float z)
 {
     const Sector& room=activeMap->sectors[index];

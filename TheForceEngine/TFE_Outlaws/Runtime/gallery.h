@@ -150,6 +150,7 @@ struct Level
 
 // Y in the Jedi renderer is positive down.
 int secondPortal(int index,int wall);
+bool complexOpening(int index,int wall,int next);
 float planeY(int index,bool floor,float x,float z);
 void planeUV(int index,bool floor,float x,float z,float& u,float& v);
 std::vector<std::string> story(const std::string& directory);
