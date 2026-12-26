@@ -366,7 +366,7 @@ void draw(Game& g)
             refresh(t.sector);
         }
         a.object.posWS={fx(t.position.x),fx(-t.position.y),fx(t.position.z)};
-        const bool visible=t.health>0 || t.bank;
+        const bool visible=t.health>0 || (t.bank && !t.scenery);
         auto* frame=visible ? Actor::frame(t,g.eye) : nullptr;
         a.object.type=visible ? (frame ? OBJ_TYPE_FRAME : OBJ_TYPE_3D) : OBJ_TYPE_SPIRIT;
         a.object.flags=visible ? OBJ_FLAG_NEEDS_TRANSFORM : 0;
@@ -397,7 +397,7 @@ void draw(Game& g)
     const auto& c=g.eye;
     beginRender();
     renderer_computeCameraTransform(sector,c.pitch*16384/360,c.yaw*16384/360,fx(c.x),fx(-c.y),fx(c.z));
-    const bool sight=g.scoped && g.gun==LongRifle && !g.loading;
+    const bool sight=g.scoped && g.gun==LongRifle && g.action!=Game::Load;
     PinedraGpu::setOutlawsSight(sight);
     u8* screen=vfb_getCpuBuffer();
     drawWorld(screen,sector,colors,ramp);

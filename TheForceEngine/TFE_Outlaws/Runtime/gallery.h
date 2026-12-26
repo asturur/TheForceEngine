@@ -101,6 +101,12 @@ struct Poses
     std::vector<Sprite> frames;
     enum { Card=4, Shadow=5, Scope=6, ScopeFire=7 };
     std::array<std::vector<int>,8> tracks;
+    struct Timing
+    {
+        int fps=1;
+        std::vector<int> events;
+    };
+    std::array<Timing,4> timing;
 };
 Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores);
 std::vector<Sprite> spriteBank(const std::string& directory,const std::string& file,int count);

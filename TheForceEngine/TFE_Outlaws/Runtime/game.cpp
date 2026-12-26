@@ -95,9 +95,9 @@ Game::Game(Level& map, const std::string& dir) : level(map)
     restEnergy=james.at("E_REST");
     moveEnergy=james.at("E_MOVE");
     jumpEnergy=james.at("E_JUMP");
-    crouchEnergy=james.at("E_CROUCH");
+    stanceSpeed=motion.at("STEP_SPEED:");
     height = player.at("HEIGHT");
-    head = james.at("HEAD_HEIGHT");
+    head = james.at("HEAD_HEIGHT")+.01f; // 5.49 eye height at the Hideout start
     radius = james.at("RADIUS");
     divisor = james.at("CROUCH_DIV");
     speed = motion.at("MAX_VEL:");
@@ -139,9 +139,16 @@ Game::Game(Level& map, const std::string& dir) : level(map)
               g.pellets >= 1 && g.pellets <= 16 && (i==Dynamite || g.damage > 0) && g.range > 0, "Invalid weapon");
         g.poses=weaponPoses(dir,sprites[i],{int(cfg.at("REST_CHOR")),int(cfg.at("FIRE_CHOR_1")),
             int(cfg.at("FIRE_CHOR_2")),cfg.count("RELOAD_CHOR") ? int(cfg.at("RELOAD_CHOR")) : 0});
+        if (i==Pistol || i==LongRifle)
+            for (int j=Primary;j<=Load;j++)
+            {
+                const auto& markers=g.poses.timing[j].events;
+                check(!markers.empty() && markers.back()<int(g.poses.tracks[j].size()),
+                      "Invalid firearm timing track");
+            }
     }
     check(radius >= .5f && radius <= 3 && height > head && divisor >= 1 && speed > 0 &&
-          speed*tick < radius,
+          accel>brake && brake>0 && stanceSpeed>0 && 1.5f*speed*tick < radius,
           "Unsupported Gallery player settings");
     for (const Sector& s : map.sectors) initial.push_back({s.floor,s.ceiling,s.ambient});
     sector = map.start;
@@ -187,8 +194,11 @@ Game::Game(Level& map, const std::string& dir) : level(map)
         }
         const bool combatant=gallery ? obj.name.compare(0,3,"BGY")==0 :
             d.kind=="GUNMAN" || d.kind=="BOSS";
-        // Decorative animals also use BGY_NEW but lack firearm chores.
-        if (combatant && file!="MAX.NWX" && file!="POODLE.NWX" && file!="SQUIRREL.NWX")
+        // A horse's front view is too narrow to show its head past the
+        // fence at Hideout. Select its authored view like an actor, but
+        // keep scenery out of combat and perception.
+        const bool horse=d.kind=="SCENERY" && (file=="HOR1.NWX" || file=="HOR2.NWX" || file=="HOR3.NWX");
+        if (horse || (combatant && file!="MAX.NWX" && file!="POODLE.NWX" && file!="SQUIRREL.NWX"))
         {
             if (!actorBanks.count(file)) actorBanks.emplace(file,actorPoses(folder,file));
             target.bank=&actorBanks.at(file);
@@ -312,7 +322,7 @@ void Game::reset(const Camera& start)
     feet = level.sectors[sector].groundY(eye.x,eye.z);
     body = height;
     eye.y = feet + body - head;
-    vx = vz = vertical = cooldown = loading = feedback = clock = 0;
+    vx = vz = vertical = feedback = clock = 0;
     grounded = changed = true;
     paused = finished = false;
     effects = 0;
@@ -554,13 +564,16 @@ void Game::updateHud(float seconds)
     const bool init=h.weapon<0;
     h.badgeTime=std::max(0.f,h.badgeTime-seconds);
     if (life==0 && !h.skull) playMovementSound(directory+"/CASHOPEN.WAV",.45f);
-    const float dt=init ? 1.f : std::min(.1f,seconds);
+    const float dt=init && paused ? 1.f : std::min(.1f,seconds);
     script.ageMessages(seconds);
     if (!quantity(h.selected)) browse(1);
     const float shortStep=dt/.15f;
     h.panel=approach(h.panel,hudVisible ? 1 : 0,dt/.25f);
     h.skull=approach(h.skull,life ? 0 : 1,shortStep);
-    for (int i=0;i<10;i++) h.hearts[i]=approach(h.hearts[i],life>10*i ? 1 : 0,shortStep);
+    // An exact whole heart closes the stack. A fractional value also shows
+    // the front card over the nearest whole number of backs.
+    const int cards=life%10 ? (life+5)/10+1 : life/10;
+    for (int i=0;i<10;i++) h.hearts[i]=approach(h.hearts[i],i<cards ? 1 : 0,shortStep);
     if (h.displayed!=h.selected)
     {
         h.item=approach(h.item,0,dt*2);
@@ -568,7 +581,13 @@ void Game::updateHud(float seconds)
     }
     if (h.displayed==h.selected) h.item=approach(h.item,h.displayed ? 1 : 0,dt*2);
 
-    if (init || cooldown>0 || scoped)
+    if (init)
+    {
+        h.weapon=gun;
+        h.slide=0;
+        h.reserve=reserve;
+    }
+    if (action==Primary || action==Secondary || scoped)
     {
         if (h.weapon!=gun) { h.reserve=reserve; h.digits=1; }
         h.weapon=gun;
@@ -588,6 +607,8 @@ void Game::updateHud(float seconds)
         h.cartridges[i]=h.slide==0 ? target : approach(h.cartridges[i],target,shortStep);
     }
     if (init || !h.slide) { h.reserve=reserve; h.digits=1; }
+    // Retail waits for the last inserted round before changing the reserve cards.
+    if (action==Load && (gun==Pistol || gun==LongRifle)) return;
     h.digits=approach(h.digits,h.reserve==reserve ? 1 : 0,shortStep);
     if (!h.digits) h.reserve=reserve;
 }
@@ -598,25 +619,38 @@ void Game::select(int slot)
     if (gun>=0) { guns[gun].loaded = rounds; guns[gun].saved = reserve; }
     scoped=false;
     gun = slot;
-    loading = 0;
+    action=Ready;
+    actionTick=pressDelay=lastButtons=0;
     capacity = guns[gun].capacity;
     rounds = guns[gun].loaded;
     reserve = guns[gun].saved;
 }
 
+// Only the revolver and rifle have been measured against their CD action
+// tracks. Keep the existing durations for weapons with special mechanics.
+static int fallbackTicks(int gun,int action,float delay)
+{
+    if (action==Game::Dry) return 48;
+    if (action==Game::Load) return gun==SingleBarrel ? 72 : 36;
+    return int(std::round(delay/Game::tick));
+}
+
 int Game::weaponFrame() const
 {
     const auto& g=guns[gun];
-    const bool scope=scoped && gun==LongRifle && !loading;
-    const int action=scope ? (cooldown>0 ? Poses::ScopeFire : Poses::Scope) :
-        loading>0 ? 3 : cooldown>0 ? (altShot ? 2 : 1) : 0;
-    const auto& track=g.poses.tracks[action];
-    if (!action || action==Poses::Scope) return track.front();
-    const float span=loading>0 ? (gun==SingleBarrel ? .6f : .3f) :
-                     altShot && gun==Pistol ? .4f*g.delay : g.delay;
-    const float elapsed=std::max(0.f,1-(loading>0 ? loading : cooldown)/span);
-    const int start=track.size()>1 && track[0]==g.poses.tracks[scope ? Poses::Scope : 0][0] ? 1 : 0;
-    return track[std::min(int(track.size())-1,start+int(elapsed*(track.size()-start)))];
+    const bool scope=scoped && gun==LongRifle && action!=Load;
+    const bool idle=action==Ready || action==Dry;
+    const int pose=scope ? (idle ? Poses::Scope : Poses::ScopeFire) : idle ? 0 : action;
+    const auto& track=g.poses.tracks[pose];
+    if (idle) return track.front();
+    if (gun==Pistol || gun==LongRifle)
+    {
+        const int frame=actionTick*g.poses.timing[action].fps/120;
+        return track[std::min(int(track.size())-1,frame)];
+    }
+    const int start=track.size()>1 && track[0]==g.poses.tracks[0][0] ? 1 : 0;
+    const int frame=start+actionTick*int(track.size()-start)/fallbackTicks(gun,action,g.delay);
+    return track[std::min(int(track.size())-1,frame)];
 }
 void Game::cycle(int direction)
 {
@@ -630,13 +664,11 @@ void Game::fire(bool alternate)
 {
     if (gun==Dynamite && stick.room>=0) return;
     const Effect sounds[]={Shot,Rifle,Shotgun,DoubleShot,SawShot,Throw,Jab,GatlingShot,Punch};
-    altShot=alternate;
     const bool both=alternate && (gun==DoubleBarrel || gun==SawedOff) && rounds>=2;
     const auto effect=both ? DoubleShot : gun==Knife && alternate ? Jab : sounds[gun];
     effects |= 1u<<effect;
     if (gun!=Fists && gun!=Knife) rounds-=both ? 2 : 1;
     const auto& g = guns[gun];
-    cooldown=alternate && gun==Pistol ? g.delay*.4f : g.delay;
     if (gun==Dynamite)
     {
         const float a=eye.yaw*radians,p=(eye.pitch+throwPitch)*radians;
@@ -847,7 +879,8 @@ void Game::step(const Input& input)
     eye.pitch = std::max(-85.f,std::min(85.f,eye.pitch+input.look*pitchRate*tick));
     const auto& room = level.sectors[sector];
     const bool wet=room.verticalLink>=0 && ((room.flags&128) || feet<=room.groundY(eye.x,eye.z)+.01f);
-    const float wanted = wet ? height*.45f : input.crouch ? height/divisor : height;
+    // When crouched the configured height is the eye level. Allow headroom above it.
+    const float wanted = wet ? height*.45f : input.crouch ? height/divisor+head : height;
     float ceiling = top(room,eye.x,eye.z);
     for (size_t i = 0; i < room.walls.size(); ++i)
     {
@@ -861,7 +894,7 @@ void Game::step(const Input& input)
             if (next>=0) ceiling=std::min(ceiling,top(level.sectors[next],p.x,p.z));
         }
     }
-    body = approach(body,std::min(ceiling-feet,wanted),tick*30);
+    body = approach(body,std::min(ceiling-feet,wanted),tick*stanceSpeed);
     if (!wet && input.jump && grounded && !input.crouch)
     {
         effects |= 1u<<Jump;
@@ -870,11 +903,16 @@ void Game::step(const Input& input)
         grounded = false;
     }
     const float a = eye.yaw*radians;
-    const float pace = speed*(wet ? .4f : input.crouch ? .24f : input.run ? 1.f : .55f);
-    const float scale = pace/std::max(1.f,std::hypot(input.forward,input.right));
+    const bool running=input.run && !wet && !input.crouch;
+    const float effort=std::hypot(input.forward,input.right);
+    // AIR.PHY gives the walking limit. Only the extra running speed fades with energy.
+    const float pace=speed*(wet ? .4f : input.crouch ? .5f : running ? 1+stamina*.005f : 1);
+    const float scale = pace/std::max(1.f,effort);
     const float goalX = scale*(std::sin(a)*input.forward+std::cos(a)*input.right);
     const float goalZ = scale*(std::cos(a)*input.forward-std::sin(a)*input.right);
-    const float force = ((input.forward || input.right) ? accel : brake)*(grounded || wet ? 1 : airControl);
+    // Drag also acts under power. Preserve the old water acceleration.
+    const float drive=wet ? accel : accel*(running ? 1.5f : 1.f)-brake;
+    const float force = (effort>0 ? drive : brake)*(grounded || wet ? 1 : airControl);
     const float d = std::hypot(goalX-vx,goalZ-vz);
     const float fraction = d > 0 ? std::min(force*tick/d,1.f) : 0;
     vx += (goalX-vx)*fraction;
@@ -904,7 +942,7 @@ void Game::step(const Input& input)
     eye.y = feet+body-head;
     waterTransition();
     const float motion=std::min(1.f,std::hypot(vx,vz)/speed);
-    const float rate=input.crouch ? crouchEnergy : motion>.6f ? moveEnergy : restEnergy;
+    const float rate=restEnergy+moveEnergy*std::min(effort,1.f)*(running ? 1.5f : 1.f);
     stamina=std::max(0.f,std::min(100.f,stamina+rate*tick));
     submerged=(level.sectors[sector].flags&128) ? std::min(30.f,submerged+tick) : 0;
     hud.bob=std::fmod(hud.bob+motion*tick*13.f,6.2831853f);
@@ -924,27 +962,94 @@ void Game::step(const Input& input)
         }
     }
     feedback = std::max(0.f,feedback-tick);
-    cooldown = std::max(0.f,cooldown-tick);
-    if (gun==Dynamite && !rounds && !loading && reserve) { ++rounds; --reserve; }
-    if ((input.fire || input.alternate) && rounds > 0) loading = 0;
-    if (loading > 0)
+    updateWeapon(input);
+}
+
+void Game::updateWeapon(const Input& input)
+{
+    const auto& g=guns[gun];
+    const bool timed=gun==Pistol || gun==LongRifle;
+    const int buttons=(input.fire ? 1 : 0)|(input.alternate ? 2 : 0)|(input.reload ? 4 : 0);
+    const int pressed=buttons & ~lastButtons;
+    const int previous=lastButtons;
+    lastButtons=buttons;
+    if (pressDelay) --pressDelay;
+    if (gun==Dynamite && !rounds && reserve) { ++rounds; --reserve; }
+
+    auto insert=[&]() {
+        effects |= 1u<<(gun==Pistol ? Reload : gun==LongRifle ? Cartridge : Shell);
+        const int count=gun==Gatling ? std::min(capacity-rounds,reserve) : 1;
+        rounds+=count;
+        reserve-=count;
+    };
+    if (action!=Ready)
     {
-        loading = std::max(0.f,loading-tick);
-        if (!loading)
+        ++actionTick;
+        if (timed && action!=Dry)
         {
-            effects |= 1u<<(gun==0 ? Reload : gun==1 ? Cartridge : Shell);
-            int count=gun==Gatling ? std::min(capacity-rounds,reserve) : 1;
-            rounds+=count;
-            reserve-=count;
-            if (rounds < capacity && reserve > 0) loading = gun==2 ? .6f : .3f;
+            // Use the animation clock for the muzzle, hitscan and sounds.
+            // A released tap still completes its first marked event.
+            const auto& timing=g.poses.timing[action];
+            const int frame=actionTick*timing.fps/120;
+            if (frame!=(actionTick-1)*timing.fps/120 &&
+                std::binary_search(timing.events.begin(),timing.events.end(),frame))
+            {
+                if (action==Load)
+                {
+                    if (rounds<capacity && reserve) insert();
+                    if (!input.reload || rounds==capacity || !reserve) action=Ready;
+                }
+                else if (rounds) fire(action==Secondary);
+            }
+            if (action!=Ready && frame>=int(g.poses.tracks[action].size()))
+            {
+                // On an exact boundary the previous tick's trigger finishes
+                // the cycle before the release is sampled.
+                if (action!=Load && (previous&3) && !buttons && rounds)
+                {
+                    actionTick=0;
+                    return;
+                }
+                action=Ready;
+            }
+            // A reload during the wind-up may start on the muzzle tick,
+            // never cancel a shot that the held trigger has already begun.
+            const bool reload=input.reload && rounds<capacity && reserve;
+            if (action!=Load && (pressed || reload) && !pressDelay &&
+                frame>=timing.events.front()) action=Ready;
+        }
+        else if (action==Load && (buttons&3) && rounds) action=Ready;
+        else if (actionTick>=fallbackTicks(gun,action,g.delay))
+        {
+            if (action==Load && rounds<capacity && reserve)
+            {
+                insert();
+                if (rounds<capacity && reserve) { actionTick=0; return; }
+            }
+            action=Ready;
         }
     }
-    if (!cooldown && !loading)
+    if (action!=Ready) return;
+    actionTick=0;
+    // The press guard applies to fresh inputs, never to the automatic repeat
+    // of a held trigger (the revolver fan cycle is shorter than the guard).
+    if (!buttons || (timed && pressDelay && (pressed || !input.alternate))) return;
+    if (input.reload && rounds<capacity && reserve) action=Load;
+    else if (buttons&3)
     {
-        if (input.reload && rounds < capacity && reserve) loading = gun==2 ? .6f : .3f;
-        else if ((input.fire || input.alternate) && rounds > 0) fire(input.alternate);
-        else if (input.fire || input.alternate) { effects |= 1u<<Empty; cooldown = .4f; }
+        if (!rounds)
+        {
+            effects|=1u<<Empty;
+            action=Dry;
+        }
+        else
+        {
+            if (gun==Dynamite && stick.room>=0) return;
+            action=input.alternate && gun!=LongRifle ? Secondary : Primary;
+            if (!timed) fire(action==Secondary);
+        }
     }
+    if (timed && pressed && action!=Ready) pressDelay=30;
 }
 }
 
@@ -970,10 +1075,17 @@ void Game::test()
     advance(idle,60);
     check(grounded && eye.y == start, "Landing failed");
     advance(crouch,25);
-    check(eye.y < start-2, "Crouch failed");
+    check(std::abs(eye.y-feet-1.5f)<.01f, "Crouch eye height");
     advance(idle,25);
     check(eye.y == start, "Stand failed");
-    advance(forward,360);
+    Input run=forward;
+    run.run=true;
+    advance(run,60);
+    check(std::abs(stamina-98)<.01f && std::hypot(vx,vz)>44,"Running speed or energy");
+    reset(level.spawn);
+    advance(forward,60);
+    check(std::abs(std::hypot(vx,vz)-30)<.01f && stamina==100,"Walking pace or energy");
+    advance(forward,300);
     check(sector == level.start && eye.z < -16 && eye.z > -22, "Canyon wall collision failed");
     reset({-461,0,-22,0,0});
     advance(forward,120);
@@ -1014,6 +1126,10 @@ void Game::test()
     check(sector == named(level,"BGY456T"), "Failed to reach center range from spawn");
     std::puts("Gallery route: spawn to center range passed");
     step(shoot);
+    check(rounds==capacity && !(effects & (1u<<Shot)), "Pistol fired on the trigger tick");
+    advance(idle,11);
+    check(rounds==capacity,"Early shot before muzzle frame");
+    step(idle);
     check(rounds == capacity-1 && feedback == 0, "Closed shutter failed");
     advance(forward,160);
     advance(idle,120);
@@ -1022,9 +1138,11 @@ void Game::test()
     check(opened == 1 && level.sectors[named(level,"BGY5D")].ceiling == 15 &&
           level.sectors[named(level,"BGY5")].ambient == 31, "Plate did not open the lane");
     step(shoot);
+    advance(idle,12);
     check(feedback > 0 && hits == 1 && (effects & (1u<<Shot)), "First shot missed BGY5");
     advance(idle,55);
     step(shoot);
+    advance(idle,12);
     const int center = named(level,"BGY5");
     const auto dead=std::find_if(targets.begin(),targets.end(),[&](const Target& t){
         return t.sector==center && t.health<=0;
@@ -1037,8 +1155,12 @@ void Game::test()
     check(fallen.bank && bodyPose!=collapse && !bodyPose->pixels.empty(),"Death sequence missing");
     const int total = rounds+reserve;
     step(load);
-    advance(idle,150);
-    check(rounds == capacity && rounds+reserve == total && loading == 0, "Reload accounting failed");
+    advance(idle,60);
+    check(rounds==capacity-2 && action==Ready,"A reload tap must insert exactly one round");
+    advance(load,36);
+    check(rounds==capacity-1 && action==Load,"Incorrect revolver insert interval");
+    step(load);
+    check(rounds == capacity && rounds+reserve == total && action==Ready, "Reload accounting failed");
     check(&fallen.pose(eye)==bodyPose,"Corpse did not settle");
     paused = true;
     const Camera before = eye;
@@ -1063,7 +1185,7 @@ void Game::test()
             eye = {(line.a.x+line.b.x)*.5f-4*x,0,(line.a.z+line.b.z)*.5f-4*z,std::atan2(x,z)/radians,0};
             vx = vz = vertical = 0;
             feet = s.floor;
-            advance(forward,47);
+            advance(forward,26); // Cross the plate, then coast to a stop inside the lane.
             advance(idle,210);
             check(plate->second.elapsed > 1 && sector == s.walls[j].next,
                   "Lane trigger failed in " + s.name);
@@ -1210,7 +1332,7 @@ void Game::think()
     // Refresh perception and steering at 15 Hz. Recheck cover at shot time.
     for (auto& t : targets)
     {
-        if (!t.bank) continue;
+        if (!t.bank || t.scenery) continue;
         if (t.health<=0)
         {
             t.death=std::min(60.f,t.death+tick);
@@ -1301,7 +1423,9 @@ void Game::combatTest()
     {
         reset(level.spawn);
         updateHud(0);
-        check(hud.hearts.back()==1 && hud.cartridges[5]==1 && hud.cartridges[6]==0 &&
+        check(hud.slide==0,"Weapon should enter from below");
+        for (int i=0;i<5;i++) updateHud(.1f);
+        check(hud.slide==1 && hud.hearts.back()==1 && hud.cartridges[5]==1 && hud.cartridges[6]==0 &&
               hud.reserve==18,"Bad starting HUD");
         life=54;
         rounds=2;
@@ -1311,6 +1435,11 @@ void Game::combatTest()
         for (int i=0;i<5;i++) updateHud(.1f);
         check(hud.hearts[5]==1 && !hud.hearts[6] && !hud.cartridges[2] && !hud.reserve,
               "Incorrect health or ammo");
+        life=58;
+        updateHud(.1f);
+        updateHud(.1f);
+        check(hud.hearts[6]==1 && !hud.hearts[7],"Fractional health card");
+        life=54;
         select(Gatling);
         rounds=61;
         for (int i=0;i<12;i++) updateHud(.1f);
@@ -1335,6 +1464,53 @@ void Game::combatTest()
         check(lampOn(),"Lamp failed to light");
         script=Mission{};
         reset({-468,0,264,0,0});
+        Input trigger,load;
+        trigger.fire=true;
+        load.reload=true;
+        auto hold=[&](Input in,int count){ while (count-- > 0) step(in); };
+        hold(trigger,72);
+        check(rounds==5,"Held revolver trigger repeated early");
+        step(trigger);
+        check(rounds==4,"Held revolver missed second shot");
+        hold(trigger,47);
+        idle(10);
+        hold(load,4);
+        check(rounds==3 && action==Load,"Reload cancelled the pending muzzle event");
+        idle(12);
+        check(rounds==4 && reserve==17,"Reload after pending shot");
+        reset({-468,0,264,0,0});
+        trigger.fire=false;
+        trigger.alternate=true;
+        hold(trigger,36);
+        check(rounds==5,"Fan fired early");
+        step(trigger);
+        check(rounds==4,"Fan missed second shot");
+        hold(trigger,96);
+        check(!rounds && reserve==18,"Fan should empty exactly six chambers");
+        idle(60);
+        step(load);
+        idle(60);
+        check(rounds==1 && reserve==17,"Empty revolver tap reload");
+        reset({-468,0,264,0,0});
+        trigger.alternate=false;
+        trigger.fire=true;
+        step(trigger);
+        idle(5);
+        select(LongRifle);
+        idle(30);
+        check(guns[Pistol].loaded==6 && rounds==12,"Weapon switch leaked pending shot");
+        hold(trigger,73);
+        check(rounds==10,"Rifle cadence");
+        idle(60);
+        hold(load,24);
+        check(rounds==10,"Rifle reload fired early");
+        step(load);
+        check(rounds==11 && reserve==3,"Rifle first insert");
+        hold(load,35);
+        check(rounds==11,"Rifle inserted twice too soon");
+        step(load);
+        check(rounds==12 && reserve==2,"Rifle second insert");
+        reset({-468,0,264,0,0});
         select(DoubleBarrel);
         Input alternate;
         alternate.alternate=true;
@@ -1347,6 +1523,7 @@ void Game::combatTest()
         Input fire;
         fire.fire = true;
         step(fire);
+        idle(12);
         check(rounds==11 && !hits,"Rifle fired through cover");
         select(2);
         idle(90);
@@ -1389,6 +1566,14 @@ void Game::storyTest()
     }
     if (level.mission=="HIDEOUT")
     {
+        const auto horse=std::find_if(targets.begin(),targets.end(),[](const Target& t){
+            return t.definition.anim=="HOR1.NWX";
+        });
+        check(horse!=targets.end() && horse->scenery && horse->bank,"Missing directional horse");
+        const auto& idle=horse->bank->clips[ActorBank::Idle];
+        check(idle.views[8].front()!=idle.views[0].front() &&
+              &horse->pose(level.spawn)==&horse->bank->frames[idle.views[8].front()],
+              "Wrong horse facing at Hideout spawn");
         for (const auto& entry:actorBanks)
         {
             if (entry.first.compare(0,3,"BGY")) continue;

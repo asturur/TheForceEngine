@@ -432,7 +432,8 @@ std::vector<Sprite> spriteBank(const std::string& directory,const std::string& f
 // Chores use 16-bit pose indices interleaved with commands. Retain the
 // shot marker so the visible muzzle frame coincides with the hitscan.
 template<class Callback>
-static void readChores(Reader& r,const std::string& file,std::vector<Sprite>& frames,Callback select)
+static void readChores(Reader& r,const std::string& file,std::vector<Sprite>& frames,Callback select,
+                       std::map<int,Poses::Timing>* timings=nullptr)
 {
     r.seek(28);
     r.seek(r.word());
@@ -465,8 +466,11 @@ static void readChores(Reader& r,const std::string& file,std::vector<Sprite>& fr
                 if (code==0xffff || code==0xfffe) break;
                 if (code>=0x8000)
                 {
-                    if (code==0xfffb && k+2<words && seq[2*k+4]==1 && clip->event<0)
-                        clip->event=int(track.size());
+                    if (code==0xfffb && k+2<words && seq[2*k+4]==1)
+                    {
+                        if (clip->event<0) clip->event=int(track.size());
+                        if (timings && !d) (*timings)[index].events.push_back(int(track.size()));
+                    }
                     k+=2;
                     continue;
                 }
@@ -488,14 +492,17 @@ Poses weaponPoses(const std::string& directory,const std::string& file,const std
     clips[11];
     clips[12];
     if (file=="IJRIFLE.NWX") { clips[20]; clips[21]; }
+    std::map<int,Poses::Timing> timings;
     readChores(r,file,poses.frames,[&](int i,int d)->ActorBank::Clip* {
         return !d && clips.count(i) ? &clips.at(i) : nullptr;
-    });
+    },&timings);
     require(!clips.at(chores[0]).views[0].empty(),"No rest pose in "+file);
     for (size_t j=0;j<chores.size();++j)
     {
         auto& track=poses.tracks[j];
         track=clips.at(chores[j]).views[0];
+        poses.timing[j]=timings[chores[j]];
+        poses.timing[j].fps=clips.at(chores[j]).fps;
         if (track.empty()) track=poses.tracks[0];
     }
     poses.tracks[Poses::Card]=clips.at(11).views[0];

@@ -50,8 +50,11 @@ struct Game
     std::vector<u8> seen;
     Camera eye;
     int sector, rounds, reserve, capacity, hits;
-    float cooldown, loading, feedback;
-    bool scoped=false,altShot=false,hudVisible=true,bagOpen=false;
+    // Primary, Secondary and Load index the NWX action tracks.
+    enum Action { Ready, Primary, Secondary, Load, Dry };
+    int action=Ready, actionTick=0, pressDelay=0, lastButtons=0;
+    float feedback;
+    bool scoped=false,hudVisible=true,bagOpen=false;
     float mapZoom=2;
     HudState hud;
     float stamina=100, submerged=0;
@@ -92,7 +95,7 @@ struct Game
     void reset(const Camera& start);
     void step(const Input& input);
     void test();
-    void serialize(Stream& stream,bool write);
+    void serialize(Stream& stream,bool write,bool legacy=false);
 
 private:
     struct Motion
@@ -116,7 +119,7 @@ private:
     float clock, feet, body, vertical, vx, vz, radius, height, head, divisor;
     float speed, accel, brake, jumpSpeed, stepHeight, airControl, turnRate, pitchRate;
     float horseRadius = 0;
-    float restEnergy,moveEnergy,jumpEnergy,crouchEnergy;
+    float restEnergy,moveEnergy,jumpEnergy,stanceSpeed;
     unsigned ticks = 0, random = 1;
     bool sight(const Target& enemy) const;
     void think();
@@ -131,6 +134,7 @@ private:
     float bottom(const Sector& s,float x,float z) const;
     float top(const Sector& s,float x,float z) const;
     void waterTransition();
+    void updateWeapon(const Input& input);
     void fire(bool alternate);
 };
 }

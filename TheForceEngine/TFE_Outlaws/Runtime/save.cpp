@@ -38,14 +38,30 @@ struct Archive
     void camera(Camera& c) { (*this)(c.x,c.y,c.z,c.yaw,c.pitch); }
 };
 }
-void Game::serialize(Stream& stream,bool write)
+void Game::serialize(Stream& stream,bool write,bool legacy)
 {
     Archive ar{stream,write};
     ar.match(level.sectors.size());
     ar.match(targets.size());
     ar.match(script.actions.size());
     ar.camera(eye);
-    ar(sector,gun,rounds,reserve,life,hits,defeated,cooldown,loading,feedback,hurt,
+    ar(sector,gun,rounds,reserve,life,hits,defeated);
+    if (legacy)
+    {
+        // Old saves applied damage immediately. Resume idle to avoid replaying a shot.
+        float cooldown=0,loading=0;
+        ar(cooldown,loading);
+        action=Ready;
+        actionTick=pressDelay=lastButtons=0;
+    }
+    else
+    {
+        ar(action,actionTick,pressDelay,lastButtons,stamina);
+        if (action<Ready || action>Dry || actionTick<0 || actionTick>1200 ||
+            pressDelay<0 || pressDelay>30 || lastButtons<0 || lastButtons>7 || stamina<0 || stamina>100)
+            throw std::runtime_error("Invalid weapon state");
+    }
+    ar(feedback,hurt,
        clock,feet,body,vertical,vx,vz,ticks,random,grounded,opened);
     if (size_t(sector)>=level.sectors.size() || size_t(gun)>=guns.size() || life<0 || life>100 ||
         rounds<0 || rounds>guns[gun].capacity || reserve<0 || reserve>100000)
