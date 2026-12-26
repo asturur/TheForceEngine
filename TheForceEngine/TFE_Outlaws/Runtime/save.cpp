@@ -65,6 +65,12 @@ void Game::serialize(Stream& stream,bool write)
         if (size_t(t.sector)>=level.sectors.size()) throw std::runtime_error("Invalid actor room");
         ar.camera(t.position);
         ar(t.health,t.scored,t.reaction,t.retreat,t.flash,t.strafe,t.sees);
+        if (!write)
+        {
+            t.moving=false;
+            t.gait=0;
+            t.death=t.health<=0 ? 60.f : 0.f;
+        }
     }
     for (auto& p:plates) { ar.match(p.first); ar(p.second.elapsed); }
     for (auto& s:level.sectors)

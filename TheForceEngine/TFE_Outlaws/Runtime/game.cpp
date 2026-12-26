@@ -180,16 +180,21 @@ Game::Game(Level& map, const std::string& dir) : level(map)
             health.push_back(hp);
             continue;
         }
-        if (!poses.count(file)) poses[file]=sprite(folder,file);
-        target.art=poses.at(file);
-        if (obj.name.compare(0,3,"BGY")==0 && file.size()==8 && file[3]>='1' && file[3]<='9')
+        const bool combatant=gallery ? obj.name.compare(0,3,"BGY")==0 :
+            d.kind=="GUNMAN" || d.kind=="BOSS";
+        // Decorative animals also use BGY_NEW but lack firearm chores.
+        if (combatant && file!="MAX.NWX" && file!="POODLE.NWX" && file!="SQUIRREL.NWX")
         {
-            const int type=file[3]-'0';
-            if (!poses.count(file+"!")) poses[file+"!"]=sprite(folder,file,type<=3 ? 23 : type<=6 ? 22 : 6);
-            target.attack=poses.at(file+"!");
+            if (!actorBanks.count(file)) actorBanks.emplace(file,actorPoses(folder,file));
+            target.bank=&actorBanks.at(file);
             if (item.count("AGGRESSIVENESS")) target.aggression=item.at("AGGRESSIVENESS");
         }
-        else if (d.kind=="BOSS" || d.kind=="GUNMAN") target.attack=target.art;
+        else
+        {
+            if (!poses.count(file)) poses[file]=sprite(folder,file);
+            target.art=poses.at(file);
+            if (combatant) target.scenery=true;
+        }
         health.push_back(hp);
         if (obj.name == "HORSEND") horseRadius = item.at("RADIUS");
     }
@@ -286,6 +291,8 @@ void Game::reset(const Camera& start)
         t.scored = t.sees = false;
         t.position = t.home;
         t.sector=t.homeSector;
+        t.moving=false;
+        t.gait=t.death=0;
         t.flash = t.retreat = 0;
         t.reaction = 1.15f+.22f*(i%4);
         t.strafe = i%2 ? -1.f : 1.f;
@@ -640,6 +647,23 @@ void Game::updateStick()
     }
     p.room=-1;
 }
+// Match the indexed middle panel in Gpu3D. A portal can be passable
+// for the camera ray while a picket, door or shutter covers this texel.
+static bool covered(const Level& map,const Sector& from,const Wall& wall,int next,float x,float y,float z)
+{
+    if (map.mission.empty() || !(wall.flags&1) || wall.mid.texture<0) return false;
+    int id=wall.mid.texture;
+    if (id>=int(map.textures.size())) id=map.animations.at(id-map.textures.size()).frame;
+    const auto& image=map.textures.at(id);
+    const auto a=Segment(from,&wall-from.walls.data()).a;
+    const float u=(std::hypot(x-a.x,z-a.z)+wall.mid.u)*8;
+    const float v=(y-std::max(from.floor,map.sectors[next].floor)+wall.mid.v)*8;
+    auto wrap=[](float f,int n){ return (int(std::floor(f))%n+n)%n; };
+    const int column=wrap(wall.flags&4 ? -u : u,image.width);
+    const int row=image.height-1-wrap(v,image.height);
+    return image.pixels[row*image.width+column]!=0;
+}
+
 void Game::pellet(float yaw, float pitch,bool alternate)
 {
     const float a = yaw*radians, slope = std::tan(pitch*radians);
@@ -670,7 +694,7 @@ void Game::pellet(float yaw, float pitch,bool alternate)
             const Point offset{pos.x-eye.x,pos.z-eye.z};
             const float distance = dot(direction,offset);
             if (distance < near || distance >= closest) continue;
-            const auto& art = target.pose();
+            const auto& art = target.pose(eye);
             const int x = int(std::floor(-cross(direction,offset)*16))-art.pivotX;
             const int y = int(std::floor((pos.y-eye.y-slope*distance)*16))-art.pivotY;
             if (x < 0 || x >= art.width || y < 0 || y >= art.height || !art.pixels[y*art.width+x]) continue;
@@ -691,7 +715,7 @@ void Game::pellet(float yaw, float pitch,bool alternate)
         const int other=next>=0 ? next : exit->next;
         if (other>=0)
             script.event(*this,other,level.sectors[other].walls[exit->reverse(other)].id,512);
-        if (next<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z)) return;
+        if (next<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z) || covered(level,s,*exit,next,x,y,z)) return;
         near=limit+epsilon;
         room=next;
     }
@@ -890,14 +914,20 @@ void Game::test()
     advance(idle,55);
     step(shoot);
     const int center = named(level,"BGY5");
-    check(hits == 1 && std::any_of(targets.begin(),targets.end(),[&](const Target& t) {
-        return t.sector == center && t.health <= 0;
-    }), "Second shot failed to clear BGY5");
-    advance(idle,55);
+    const auto dead=std::find_if(targets.begin(),targets.end(),[&](const Target& t){
+        return t.sector==center && t.health<=0;
+    });
+    check(hits==1 && dead!=targets.end(),"Second shot failed to clear BGY5");
+    const auto& fallen=*dead;
+    const auto* collapse=&fallen.pose(eye);
+    advance(idle,120);
+    const auto* bodyPose=&fallen.pose(eye);
+    check(fallen.bank && bodyPose!=collapse && !bodyPose->pixels.empty(),"Death sequence missing");
     const int total = rounds+reserve;
     step(load);
     advance(idle,150);
     check(rounds == capacity && rounds+reserve == total && loading == 0, "Reload accounting failed");
+    check(&fallen.pose(eye)==bodyPose,"Corpse did not settle");
     paused = true;
     const Camera before = eye;
     advance(forward,60);
@@ -962,6 +992,10 @@ bool Game::sight(const Target& enemy) const
 {
     const Point origin{eye.x,eye.z};
     const Point ray{enemy.position.x-eye.x,enemy.position.z-eye.z};
+    const auto& pos=enemy.position;
+    const auto& roomAtGun=level.sectors[enemy.sector];
+    const float muzzle=pos.y+(enemy.bank && enemy.bank->melee ? .35f : 4.25f);
+    if (muzzle<=roomAtGun.groundY(pos.x,pos.z) || muzzle>=roomAtGun.roofY(pos.x,pos.z)) return false;
     int room = sector;
     float start = 0;
     for (size_t hop=0; hop<level.sectors.size(); ++hop)
@@ -975,10 +1009,11 @@ bool Game::sight(const Target& enemy) const
             if (t >= start && t < limit) { limit = t; gate = &s.walls[j]; }
         }
         if (!gate) return room==enemy.sector;
-        const float y = eye.y+(enemy.position.y+4.25f-eye.y)*limit;
+        const float y = eye.y+(muzzle-eye.y)*limit;
         const float x=eye.x+ray.x*limit,z=eye.z+ray.z*limit;
         room=opening(*gate,x,y,z);
-        if (room<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z)) return false;
+        if (room<0 || y<=s.groundY(x,z) || y>=s.roofY(x,z) ||
+            covered(level,s,*gate,room,x,y,z)) return false;
         start = limit+.00001f;
     }
     return false;
@@ -1024,29 +1059,74 @@ int walkRoom(const Level& map,const Target& actor,Point dest)
 }
 }
 
+const Sprite& Target::pose(const Camera& viewer) const
+{
+    if (!bank) return art;
+    // NWX view 8 faces screen-left and view 24 faces screen-right.
+    const float relative=position.yaw*radians-std::atan2(viewer.x-position.x,viewer.z-position.z);
+    const int view=int(std::round(relative*(16.f/3.14159265f)))&31;
+    const auto& shot=bank->clips[ActorBank::Shoot];
+    const int marker=std::max(0,shot.event);
+    ActorBank::Action action=ActorBank::Idle;
+    int index=0;
+    if (health<=0)
+    {
+        action=ActorBank::Die;
+        index=int(death*bank->clips[action].fps);
+    }
+    else if (retreat>0)
+    {
+        action=ActorBank::Hurt;
+        index=int((.28f-retreat)*bank->clips[action].fps);
+    }
+    else if (flash>0 || (sees && !moving && reaction*shot.fps<marker))
+    {
+        action=ActorBank::Shoot;
+        index=marker+int(std::floor((flash>0 ? .21f-flash : -reaction)*shot.fps));
+    }
+    else if (moving)
+    {
+        action=ActorBank::Walk;
+        index=int(gait)%int(bank->clips[action].views[view].size());
+    }
+    const auto& track=bank->clips[action].views[view];
+    return bank->frames[track[std::max(0,std::min(index,int(track.size())-1))]];
+}
+
 void Game::think()
 {
     // Refresh perception and steering at 15 Hz. Recheck cover at shot time.
     for (auto& t : targets)
     {
-        if (t.health <= 0 || t.attack.pixels.empty()) continue;
+        if (!t.bank) continue;
+        if (t.health<=0)
+        {
+            t.death=std::min(60.f,t.death+tick);
+            continue;
+        }
         t.flash = std::max(0.f,t.flash-tick);
         t.retreat = std::max(0.f,t.retreat-tick);
         if (ticks%8) continue;
         constexpr float dt = 8*tick;
         const float dx = eye.x-t.position.x, dz = eye.z-t.position.z;
         const float dist = std::hypot(dx,dz);
-        t.sees = dist>epsilon && dist<105 && sight(t);
+        t.moving=false;
+        const bool melee=t.bank->melee;
+        t.sees = dist>epsilon && dist<(melee ? 32 : 105) && sight(t);
         if (!t.sees)
         {
             t.reaction = std::max(.65f,t.reaction);
             continue;
         }
         t.position.yaw = std::atan2(dx,dz)/radians;
-        if (!level.mission.empty())
+        const auto& walk=t.bank->clips[ActorBank::Walk];
+        const auto& shot=t.bank->clips[ActorBank::Shoot];
+        const bool inRange=!melee || (dist<3 && std::abs(eye.y-body-t.position.y)<2);
+        const bool aiming=inRange && t.reaction*shot.fps<=std::max(0,shot.event);
+        if (!level.mission.empty() && walk.views[0].size()>1 && !aiming && !t.flash && !t.retreat)
         {
-            const float approach = t.retreat>0 || dist<10 ? -4 : dist>28 ? 5 : 0;
-            const float lateral = t.strafe*(t.retreat>0 ? 6 : 2);
+            const float approach = melee ? (dist>2 ? 5 : 0) : dist<10 ? -4 : dist>28 ? 5 : 0;
+            const float lateral = melee ? 0 : t.strafe*2;
             const Point dest{t.position.x+(dx*approach-dz*lateral)*dt/dist,
                              t.position.z+(dz*approach+dx*lateral)*dt/dist};
             const int next=walkRoom(level,t,dest);
@@ -1066,14 +1146,22 @@ void Game::think()
                 t.position.z=dest.z;
                 t.position.y=level.sectors[next].groundY(dest.x,dest.z);
                 if (!sight(t)) { t.position=old; t.sector=oldRoom; free=false; }
+                else
+                {
+                    const float distance=std::hypot(dest.x-old.x,dest.z-old.z);
+                    t.gait+=distance*walk.fps/4.f;
+                    t.moving=distance>epsilon;
+                    if (t.moving) t.position.yaw=std::atan2(dest.x-old.x,dest.z-old.z)/radians;
+                }
             }
             if (!free || (ticks%240)==0) t.strafe = -t.strafe;
         }
-        if (t.retreat>0) continue;
+        if (t.retreat>0 || !inRange || (!melee && dist<1.5f)) continue;
         t.reaction -= dt;
         if (t.reaction>0) continue;
+        t.position.yaw = std::atan2(eye.x-t.position.x,eye.z-t.position.z)/radians;
         t.flash = .21f;
-        if (!playMovementSound(t.definition.shot,.56f)) effects |= 1u<<Shot;
+        if (!playMovementSound(t.definition.shot,.56f) && !melee) effects |= 1u<<Shot;
         random = 1664525u*random+1013904223u;
         t.reaction = t.definition.delay>0 ? t.definition.delay :
             2.9f-.12f*std::min(t.aggression,8.f)+float(random%45)/50;
@@ -1151,6 +1239,35 @@ void Game::storyTest()
     }
     if (level.mission=="HIDEOUT")
     {
+        for (const auto& entry:actorBanks)
+        {
+            if (entry.first.compare(0,3,"BGY")) continue;
+            const auto& walk=entry.second.clips[ActorBank::Walk];
+            const auto& fire=entry.second.clips[ActorBank::Shoot];
+            for (const auto& track:walk.views)
+                check(track.size()>=4 && track[0]!=track[2],"Missing walk cycle");
+            check(fire.event>=0 && size_t(fire.event)<fire.views[0].size(),"Missing firearm event");
+        }
+        // Even a target in the player's sector cannot fire from above
+        // its ceiling. With no crossings the portal loop alone would pass.
+        Target hidden{};
+        hidden.position=eye;
+        hidden.sector=sector;
+        hidden.position.y=level.sectors[sector].roofY(eye.x,eye.z);
+        check(!sight(hidden),"Shooter beyond the ceiling");
+        // Exercise both solid and transparent texels in a masked opening.
+        Level masked;
+        masked.mission="TEST";
+        masked.sectors.resize(2);
+        auto& from=masked.sectors[0];
+        from.shape.vtx={{0,0},{1,0}};
+        from.shape.edge={{0,1}};
+        from.walls.resize(1);
+        auto& gate=from.walls[0];
+        gate.flags=1;
+        masked.textures.push_back({2,1,{8,0},{}});
+        check(covered(masked,from,gate,1,0,0,0) && !covered(masked,from,gate,1,.15f,0,0),
+              "Masked wall did not distinguish cover from holes");
         const int room=script.names.at("MHBRASS");
         script.event(*this,room,0,32);
         check(script.message==script.messages.at(801),"No locked-door feedback");

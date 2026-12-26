@@ -20,11 +20,13 @@ struct Target
     Definition definition;
     Sprite art;
     bool scored = false;
-    Sprite attack;
+    const ActorBank* bank=nullptr;
+    float gait=0, death=0;
+    bool moving=false;
     Camera home;
     float reaction = 0, retreat = 0, flash = 0, strafe = 1, aggression = 2;
     bool sees = false;
-    const Sprite& pose() const { return flash > 0 && !attack.pixels.empty() ? attack : art; }
+    const Sprite& pose(const Camera& viewer) const;
 };
 
 enum Weapon { Pistol, LongRifle, SingleBarrel, DoubleBarrel, SawedOff, Dynamite, Knife, Gatling, Fists, WeaponCount };
@@ -43,6 +45,7 @@ struct Game
     float mapZoom=2;
     bool paused = false, changed = true, finished = false, mapVisible = false;
     unsigned effects = 0;
+    std::map<std::string,ActorBank> actorBanks;
     std::vector<Target> targets;
     struct Gun
     {

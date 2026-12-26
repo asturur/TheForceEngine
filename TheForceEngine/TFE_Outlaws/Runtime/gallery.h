@@ -89,10 +89,25 @@ Sprite sprite(const std::string& directory, const std::string& file, int frame =
 struct Poses
 {
     std::vector<Sprite> frames;
-    std::array<std::vector<int>,4> tracks;
+    enum { Card=4, Shadow=5 };
+    std::array<std::vector<int>,6> tracks;
 };
 Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores);
 std::vector<Sprite> spriteBank(const std::string& directory,const std::string& file,int count);
+
+struct ActorBank
+{
+    enum Action { Idle, Walk, Shoot, Hurt, Die, Count };
+    struct Clip
+    {
+        int fps=1, event=-1;
+        std::array<std::vector<int>,32> views;
+    };
+    std::array<Clip,Count> clips;
+    std::vector<Sprite> frames;
+    bool melee=false;
+};
+ActorBank actorPoses(const std::string& directory,const std::string& file);
 
 struct Animation
 {

@@ -747,6 +747,18 @@ void skyCylinder() {
             Point quad[]={vertex(i,heights[j]),vertex(i+1,heights[j]),vertex(i+1,heights[j+1]),vertex(i,heights[j+1])};
             polygon({t.image,nullptr,t.width,t.height,nullptr,false,Layout::Sky},quad,4,0,true);
         }
+#ifdef TFE_OUTLAWS
+        // At steep pitch the camera sees past the cylinder rim. Extend
+        // its last scanline to the pole without crossing the wrap seam.
+        for (float y:{-4.f,4.f}) {
+            Point lid[]={vertex(i,y),vertex(i+1,y),vertex(i,y)};
+            lid[2].p.x=s_cameraPos.x;
+            lid[2].p.z=s_cameraPos.z;
+            lid[2].t=(lid[0].t+lid[1].t)*.5f;
+            if (y<0) std::swap(lid[0],lid[1]);
+            polygon({t.image,nullptr,t.width,t.height,nullptr,false,Layout::Sky},lid,3,0,true);
+        }
+#endif
     }
 }
 
@@ -1029,6 +1041,12 @@ bool drawWorld3D(RSector* sector) {
     lightMaterials=lightCount && g.lightMaterials;
     weaponTint=lightActors ? actorTint(sector,s_cameraPos,nullptr) : 0;
     lightBreaks(g.smoothLighting);
+#ifdef TFE_OUTLAWS
+    if ((sector->flags1 & SEC_FLAGS1_EXTERIOR) && sector->ceilTex && supported(*sector->ceilTex)) {
+        skyTexture=*sector->ceilTex;
+        skyOffset=sector->ceilOffset;
+    }
+#endif
     pinedra_traverseScene(sector);
     if (skyTexture) {
         frustum_push(*frustum_getFront());
@@ -1282,7 +1300,20 @@ bool render(SDL_Renderer* renderer, const uint32_t* palette) {
                 vertex.y = (panel ? h : 0) + vertex.y * scale;
             }
         }
+#ifdef TFE_OUTLAWS
+        if (layout==Layout::Weapon) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glAlphaFunc(GL_GREATER,0.f);
+        }
+#endif
         submit(batch,palette,false,screen.data());
+#ifdef TFE_OUTLAWS
+        if (layout==Layout::Weapon) {
+            glDisable(GL_BLEND);
+            glAlphaFunc(GL_GREATER,.5f);
+        }
+#endif
         if (actors && layout==Layout::Weapon && weaponTint) {
             for (auto& vertex : screen) vertex.color=weaponTint;
             reflectLight(batch,palette,screen.data());

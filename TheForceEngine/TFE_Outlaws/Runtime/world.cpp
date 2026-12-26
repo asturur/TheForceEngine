@@ -41,7 +41,25 @@ struct Bitmap
 struct Actor
 {
     SecObject object{};
-    std::vector<u8> idle, attack;
+    // Cache converted frames by stable source address for this level.
+    // Gunmen sharing a bank reuse both the WAX data and GPU texture.
+    using Cache=std::map<const Sprite*,std::vector<u8>>;
+    static Cache cache[2];
+    static WaxFrame* frame(const Target& t,const Camera& viewer)
+    {
+        const auto& sprite=t.pose(viewer);
+        if (sprite.pixels.empty()) return nullptr;
+        // The same cel may also occur while aiming. Keep the transient
+        // lighting profile separate from its unlit cached copy.
+        const bool flash=t.bank && !t.bank->melee && t.health>0 && t.flash>.10f && !t.retreat;
+        auto& data=cache[flash][&sprite];
+        if (data.empty())
+        {
+            convert(data,sprite);
+            PinedraGpu::registerLightAsset(data.data(),flash ? "OLSHOT" : t.definition.anim.c_str());
+        }
+        return reinterpret_cast<WaxFrame*>(data.data());
+    }
     static void convert(std::vector<u8>& data,const Sprite& s)
     {
         if (s.pixels.empty()) return;
@@ -67,6 +85,7 @@ struct Actor
         }
     }
 };
+Actor::Cache Actor::cache[2];
 struct Room
 {
     std::vector<RWall> walls;
@@ -84,7 +103,7 @@ int projectileRoom=-1;
 std::vector<Bitmap> textures;
 std::vector<TextureData*> refs;
 std::array<std::vector<Bitmap>,WeaponCount> weapons;
-std::vector<Sprite> meter,heart;
+std::vector<Sprite> digits,heart;
 u32 palette[256];
 u8 colors[32*256],ramp[128];
 fixed16_16 fx(float v) { return floatToFixed16(v); }
@@ -166,10 +185,10 @@ void closeWorld()
     projectileRoom=-1;
     TFE_Model_Jedi::freeLevelData();
     sectors.clear();
-    for (auto& a:actors)
+    for (auto& cache:Actor::cache)
     {
-        PinedraGpu::releaseLightAsset(a.idle.data());
-        if (!a.attack.empty()) PinedraGpu::releaseLightAsset(a.attack.data());
+        for (auto& a:cache) PinedraGpu::releaseLightAsset(a.second.data());
+        cache.clear();
     }
     actors.clear();
     refs.clear();
@@ -201,9 +220,9 @@ void openWorld(Game& g)
         for (size_t j=0;j<bank.size();++j)
             weapons[i][j].assign(bank[j].width,bank[j].height,bank[j].pixels,true);
     }
-    if (meter.empty())
+    if (digits.empty())
     {
-        meter=spriteBank(g.directory,"INTNERGY.NWX",22);
+        digits=spriteBank(g.directory,"NUMBERS.NWX",20);
         heart=spriteBank(g.directory,"INTHEART.NWX",3);
     }
     sectors.resize(map.sectors.size());
@@ -283,14 +302,11 @@ void openWorld(Game& g)
     {
         const auto& t=g.targets[i];
         auto& a=actors[i];
-        Actor::convert(a.idle,t.art);
-        Actor::convert(a.attack,t.attack);
+        auto* frame=Actor::frame(t,g.eye);
         a.object.self=&a.object;
-        PinedraGpu::registerLightAsset(a.idle.data(),t.definition.anim.c_str());
-        if (!a.attack.empty()) PinedraGpu::registerLightAsset(a.attack.data(),"OLSHOT");
         a.object.worldWidth=a.object.worldHeight=-1;
         a.object.sector=&sectors.at(t.sector);
-        if (a.idle.empty())
+        if (!frame)
         {
             auto* mesh=TFE_Model_Jedi::get(t.definition.anim.c_str());
             if (!mesh) throw std::runtime_error("Invalid model "+t.definition.anim);
@@ -298,7 +314,7 @@ void openWorld(Game& g)
             a.object.yaw=t.position.yaw*16384/360;
             obj3d_computeTransform(&a.object);
         }
-        else frame_setData(&a.object,reinterpret_cast<WaxFrame*>(a.idle.data()));
+        else frame_setData(&a.object,frame);
         rooms[t.sector].objects.push_back(&a.object);
     }
     for (size_t i=0;i<rooms.size();i++)
@@ -351,9 +367,11 @@ void draw(Game& g)
             refresh(t.sector);
         }
         a.object.posWS={fx(t.position.x),fx(-t.position.y),fx(t.position.z)};
-        a.object.type=t.health>0 ? (a.idle.empty() ? OBJ_TYPE_3D : OBJ_TYPE_FRAME) : OBJ_TYPE_SPIRIT;
-        a.object.flags=t.health>0 ? OBJ_FLAG_NEEDS_TRANSFORM : 0;
-        if (!a.idle.empty()) a.object.fme=reinterpret_cast<WaxFrame*>((t.flash>0 && !a.attack.empty() ? a.attack : a.idle).data());
+        const bool visible=t.health>0 || t.bank;
+        auto* frame=visible ? Actor::frame(t,g.eye) : nullptr;
+        a.object.type=visible ? (frame ? OBJ_TYPE_FRAME : OBJ_TYPE_3D) : OBJ_TYPE_SPIRIT;
+        a.object.flags=visible ? OBJ_FLAG_NEEDS_TRANSFORM : 0;
+        if (frame) a.object.fme=frame;
     }
     if (g.stick.room!=projectileRoom && projectile.model)
     {
@@ -400,9 +418,25 @@ void draw(Game& g)
             ScreenImage image{s.width,s.height,s.pixels.data(),JBool(1),JBool(0)};
             PinedraGpu::hud(&image,&clip,x,y,fx(1),fx(1),screen);
         };
-        // The life bank stores 0 ... 95 in steps of five and a skull.
-        Sprite& health=!g.life ? meter[21] : g.life>=100 ? heart[0] : meter[std::max(1,g.life/5)];
-        blit(health,4,19);
+        // The alternate card has a shadow cast by the card to its left.
+        const int hearts=(g.life+9)/10;
+        if (!hearts) blit(heart[2],4,19);
+        for (int i=hearts-1;i>=0;--i) blit(heart[i ? 1 : 0],4+13*i,19);
+        auto& bank=g.guns[g.gun].poses;
+        if (g.gun!=Fists && g.gun!=Knife && !bank.tracks[Poses::Card].empty())
+        {
+            auto& face=bank.frames[bank.tracks[Poses::Card][0]];
+            auto& shade=bank.tracks[Poses::Shadow];
+            auto& back=shade.empty() ? face : bank.frames[shade[0]];
+            const bool belt=g.capacity>12;
+            const int count=belt ? 1 : g.rounds;
+            const int spacing=std::min(17,105/std::max(1,count-1));
+            const int left=-4-face.width-std::max(0,count-1)*spacing;
+            const auto number=std::to_string(belt ? g.rounds+g.reserve : g.reserve);
+            for (int i=int(number.size())-1;i>=0;--i)
+                blit(digits[2*(number[i]-'0')+1],-38-29*(int(number.size())-1-i),count ? -20 : 19);
+            for (int i=count-1;i>=0;--i) blit(i ? back : face,left+spacing*i,19);
+        }
     }
     PinedraGpu::setFlash(int(g.hurt*32),0,0);
     endRender();

@@ -122,12 +122,6 @@ void overlay()
     };
     if (hud)
     {
-        char label[80];
-        snprintf(label,sizeof(label),"%d HP",game->life);
-        text(42*scale,size.y-font-6*scale,label);
-        const char* guns[]={"PISTOL","RIFLE","SHOTGUN","DOUBLE","SAWED OFF","DYNAMITE","KNIFE","GATLING","FISTS"};
-        snprintf(label,sizeof(label),"%s  %d / %d",guns[game->gun],game->rounds,game->reserve);
-        text(size.x-106*scale,size.y-font-6*scale,label);
         if (game->script.timeout>0) text(6*scale,6*scale,game->script.message.c_str());
     }
     if (game->bagOpen)

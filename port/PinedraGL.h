@@ -129,6 +129,20 @@ void setTable(const Material& m, const uint32_t* palette) {
         std::fill(colors + 32, colors + 256, 0xff000000);
     }
 #endif
+#ifdef TFE_OUTLAWS
+    // CD WORLD.LVT SHADE entries 1..13 are blend operations. Their
+    // reserved palette colours are diagnostic magenta, never actual ink.
+    if (m.layout==Layout::Weapon || (m.cell && !m.reflectance))
+    {
+        constexpr unsigned opacity[]={0,10,25,50,75,85,70,55,10,30,50,10,30,50};
+        for (int i=1;i<=13;++i)
+        {
+            const unsigned rgb=i<5 ? 0xc8c8c8 : i<8 ? 0 : i<11 ? 0xff0000 : 0x0000ff;
+            const unsigned alpha=m.layout==Layout::Weapon ? (opacity[i]*255+50)/100 : 255;
+            colors[i]=rgb|(alpha<<24);
+        }
+    }
+#endif
     if (m.masked) colors[0] = 0;
     colorTable(GL_TEXTURE_2D,GL_RGBA,256,GL_RGBA,GL_UNSIGNED_BYTE,colors);
 }

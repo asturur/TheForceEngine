@@ -394,45 +394,103 @@ std::vector<Sprite> spriteBank(const std::string& directory,const std::string& f
     for (int i=0;i<count;i++) bank.push_back(decodeSprite(r,file,i));
     return bank;
 }
-Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores)
+// Chores use 16-bit pose indices interleaved with commands. Retain the
+// shot marker so the visible muzzle frame coincides with the hitscan.
+template<class Callback>
+static void readChores(Reader& r,const std::string& file,std::vector<Sprite>& frames,Callback select)
 {
-    Reader r(directory,file);
     r.seek(28);
     r.seek(r.word());
-    require(!std::memcmp(r.take(4),"CHOT",4),"Missing weapon sequences");
+    require(!std::memcmp(r.take(4),"CHOT",4),"Missing sequences in "+file);
     const int count=r.number();
     require(count>0 && count<=256,"Invalid chore count");
     r.word();
-    Poses poses;
     std::map<int,int> decoded;
     for (int index=0;index<count;++index)
     {
-        require(r.number()==index,"Invalid weapon chore");
+        require(r.number()==index,"Invalid chore index");
         const int size=r.number();
         require(size>=28 && size<1048576,"Invalid chore length");
-        const auto* data=r.take(size-4);
-        const u32 words=u32(data[20]) | u32(data[21])<<8 | u32(data[22])<<16 | u32(data[23])<<24;
-        require(words<=u32(size-28)/2,"Truncated weapon track");
-        for (size_t j=0;j<chores.size();++j) if (chores[j]==index)
+        r.take(8);
+        const int fps=r.number();
+        r.word();
+        const u32 dirs=r.word(), words=r.word();
+        const auto* data=r.take(size-28);
+        require(dirs<=32 && (!dirs || words<=u32(size-28)/2/dirs),"Truncated chore");
+        for (u32 d=0;d<dirs;++d)
         {
-            auto& track=poses.tracks[j];
-            // First-person weapons only use the first direction. Sound and
-            // ammo events are handled by the fixed-step simulation.
+            auto* clip=select(index,d);
+            if (!clip) continue;
+            clip->fps=fps>0 && fps<=120 ? fps : 10;
+            auto& track=clip->views[d];
+            const auto* seq=data+2*d*words;
             for (u32 k=0;k<words;++k)
             {
-                const int code=data[24+2*k]+256*data[25+2*k];
+                const int code=seq[2*k]+256*seq[2*k+1];
                 if (code==0xffff || code==0xfffe) break;
-                if (code>=0x8000) { k+=2; continue; }
+                if (code>=0x8000)
+                {
+                    if (code==0xfffb && k+2<words && seq[2*k+4]==1 && clip->event<0)
+                        clip->event=int(track.size());
+                    k+=2;
+                    continue;
+                }
                 if (!decoded.count(code)) decoded.emplace(code,int(decoded.size()));
                 track.push_back(decoded.at(code));
             }
         }
     }
-    require(!poses.tracks[0].empty(),"No rest pose in "+file);
-    for (auto& track:poses.tracks) if (track.empty()) track=poses.tracks[0];
-    poses.frames.resize(decoded.size());
-    for (auto& entry:decoded) poses.frames[entry.second]=decodeSprite(r,file,entry.first);
+    frames.resize(decoded.size());
+    for (auto& entry:decoded) frames[entry.second]=decodeSprite(r,file,entry.first);
+}
+
+Poses weaponPoses(const std::string& directory,const std::string& file,const std::array<int,4>& chores)
+{
+    Reader r(directory,file);
+    Poses poses;
+    std::map<int,ActorBank::Clip> clips;
+    for (int chore:chores) clips[chore];
+    clips[11];
+    clips[12];
+    readChores(r,file,poses.frames,[&](int i,int d)->ActorBank::Clip* {
+        return !d && clips.count(i) ? &clips.at(i) : nullptr;
+    });
+    require(!clips.at(chores[0]).views[0].empty(),"No rest pose in "+file);
+    for (size_t j=0;j<chores.size();++j)
+    {
+        auto& track=poses.tracks[j];
+        track=clips.at(chores[j]).views[0];
+        if (track.empty()) track=poses.tracks[0];
+    }
+    poses.tracks[Poses::Card]=clips.at(11).views[0];
+    poses.tracks[Poses::Shadow]=clips.at(12).views[0];
     return poses;
+}
+
+ActorBank actorPoses(const std::string& directory,const std::string& file)
+{
+    Reader r(directory,file);
+    ActorBank bank;
+    bank.melee=file=="TARAN.NWX";
+    readChores(r,file,bank.frames,[&](int i,int)->ActorBank::Clip* {
+        switch (i)
+        {
+            case 0: return &bank.clips[ActorBank::Idle];
+            case 1: return &bank.clips[ActorBank::Walk];
+            case 10: return &bank.clips[ActorBank::Shoot];
+            case 20: return &bank.clips[bank.melee ? ActorBank::Die : ActorBank::Hurt];
+            case 21: return bank.melee ? nullptr : &bank.clips[ActorBank::Die];
+            default: return nullptr;
+        }
+    });
+    const auto& idle=bank.clips[ActorBank::Idle].views[0];
+    require(!idle.empty(),"No actor pose in "+file);
+    for (auto& clip:bank.clips)
+    {
+        if (clip.views[0].empty()) clip.views[0]=idle;
+        for (auto& track:clip.views) if (track.empty()) track=clip.views[0];
+    }
+    return bank;
 }
 }
 
