@@ -15,4 +15,6 @@ The executable is `build-arm/darkforces-mister`. Collection supplies the shared 
 
 Press Start to pause, Select to open options, and F10 to switch renderers. In menus, move the right stick to point and press R3 to click. The Graphics panel includes seven resolutions, integer HUD scaling, a crosshair, MSAA, texture filtering, mipmaps and bloom. VSync is enabled by default.
 
+Under **Graphics → Lasers**, **Normal** (default) uses the original red and green bolt models. **Cool** draws a white core with a coloured halo and tapered tail. It works independently of bloom and dynamic lighting. The game saves the selection on normal exit.
+
 Run the audio checks with `bash port/test-opl3.sh`. The Pinedra code follows the engine licence. See port/imgui and port/licenses for third-party notices.

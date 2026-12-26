@@ -72,6 +72,7 @@ struct TFE_Settings_Graphics
 	s32 hdmiMode = 2; // 800 x 600
 	s32 hudPixelScale = 2;
 	bool msaa = true;
+	bool coolLasers = false;
 	bool dynamicLighting = false;
 	bool lightActors = false;
 	bool smoothLighting = false;
