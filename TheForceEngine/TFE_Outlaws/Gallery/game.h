@@ -18,6 +18,11 @@ struct Target
     bool scenery;
     Sprite art;
     bool scored = false;
+    Sprite attack;
+    Camera home;
+    float reaction = 0, retreat = 0, flash = 0, strafe = 1, aggression = 2;
+    bool sees = false;
+    const Sprite& pose() const { return flash > 0 && !attack.pixels.empty() ? attack : art; }
 };
 
 struct Game
@@ -30,7 +35,18 @@ struct Game
     bool paused = false, changed = true, finished = false, mapVisible = false;
     unsigned effects = 0;
     std::vector<Target> targets;
-    std::vector<Sprite> pistol;
+    struct Gun
+    {
+        int capacity, ammo, loaded, saved, pellets;
+        float range, damage, spread, delay;
+        std::vector<Sprite> frames;
+    };
+    std::array<Gun,3> guns;
+    int gun = -1, life = 100, defeated = 0, objective = 0;
+    float hurt = 0;
+    bool cleared = false;
+    void select(int slot);
+    void combatTest();
     Game(Level& map, const std::string& directory);
     void reset(const Camera& start);
     void step(const Input& input);
@@ -57,8 +73,13 @@ private:
     std::map<int,Motion> motions;
     float clock, feet, body, vertical, vx, vz, radius, height, head, divisor;
     float speed, accel, brake, jumpSpeed, stepHeight, airControl, turnRate, pitchRate;
-    float range, damage, horseRadius = 0;
-    int ammo, opened, gate, flicker, slave;
+    float horseRadius = 0;
+    unsigned ticks = 0, random = 1;
+    bool sight(const Target& enemy) const;
+    void think();
+    void pellet(float yaw, float pitch);
+    void roster();
+    int opened, gate, flicker, slave;
     bool grounded;
     void readScript(const std::string& path);
     void animate();

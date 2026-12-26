@@ -6,7 +6,7 @@
 
 namespace Gallery
 {
-enum Effect { Shot, Reload, Empty, Jump, Land, Switch, Lift, Stop, EffectCount };
+enum Effect { Shot, Reload, Empty, Jump, Land, Switch, Lift, Stop, Shotgun, Rifle, Shell, Cartridge, Death, Miss, EffectCount };
 
 // One voice per effect. All conversion happens before the first tick.
 class Effects

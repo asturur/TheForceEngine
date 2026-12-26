@@ -14,7 +14,8 @@ Effects::~Effects()
 
 void Effects::load(const std::string& directory)
 {
-    const char* names[] = {"PISTOL", "PRELOAD", "PISTOUT", "JAJUMP", "LANDLITE", "UNLOCK", "COOL2", "HVYSTOP"};
+    const char* names[] = {"PISTOL", "PRELOAD", "PISTOUT", "JAJUMP", "LANDLITE", "UNLOCK", "COOL2", "HVYSTOP",
+                           "SINGLE", "RIFLE", "SRELOAD", "RRELOAD", "JADIE", "RICOCHET"};
     for (int i = 0; i < EffectCount; ++i)
     {
         SDL_AudioSpec format{};

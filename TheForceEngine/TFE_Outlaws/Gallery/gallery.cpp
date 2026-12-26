@@ -362,3 +362,201 @@ Sprite sprite(const std::string& directory, const std::string& file, int frame)
     return result;
 }
 }
+
+#include <sstream>
+#include <cctype>
+#include <queue>
+
+namespace Gallery
+{
+namespace
+{
+using Row = std::vector<std::string>;
+template<class F> void rows(const std::string& path, F visit)
+{
+    std::ifstream input(path);
+    require(bool(input), "Missing "+path+" (prepare both discs with --disc1)");
+    std::string line, s;
+    while (std::getline(input,line))
+    {
+        std::istringstream parser(line.substr(0,line.find('#')));
+        Row row;
+        while (parser >> s)
+        {
+            for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
+            row.push_back(s);
+        }
+        if (!row.empty()) visit(row);
+    }
+}
+u32 hexId(const std::string& id) { return u32(std::stoul(id,nullptr,16)); }
+float value(const std::string& field)
+{
+    const float f = std::stof(field);
+    require(std::isfinite(f) && std::abs(f) < 1000000, "Invalid map number");
+    return f;
+}
+}
+
+std::vector<std::string> story(const std::string& directory)
+{
+    std::vector<std::string> names;
+    rows(directory+"/story/OUTLAWS.RCS",[&](const Row& row) {
+        if (row[0] != "LEVEL:") return;
+        const auto& name = row.at(1);
+        require(name.size() <= 16 && name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+                == std::string::npos,"Invalid story entry");
+        names.push_back(name);
+    });
+    require(names.size()==9,"Incomplete story");
+    return names;
+}
+
+Level mission(const std::string& directory, const std::string& name)
+{
+    const auto path = directory+"/story/"+name;
+    Level map{};
+    map.mission = name;
+    rows(path+"/WORLD.LVT",[&](const Row& r) {
+        const auto& k = r.front();
+        auto num = [&](int i){ return std::stoi(r.at(i)); };
+        auto real = [&](int i){ return value(r.at(i)); };
+        auto surface = [&](int i, bool plane = false) {
+            const int index = std::max(0,num(i));
+            require(size_t(index) < map.textures.size(),"Invalid texture number");
+            return Surface{index,real(i+1),real(i+2),plane ? real(i+3) : 0};
+        };
+        if (k == "PALETTE:" || k == "CMAP:")
+        {
+            Image img = readPCX(path,r.at(1)+".PCX");
+            require(img.width == 256 && img.height == 128,"Invalid light table");
+            (k == "PALETTE:" ? map.palettes : map.colormaps).push_back(std::move(img));
+        }
+        else if (k == "PARALLAX") { map.parallaxU = real(1); map.parallaxV = real(2); }
+        else if (k == "TEXTURE:")
+        {
+            Image img = readPCX(path,"T"+std::to_string(map.textures.size())+".PCX");
+            // Resample the rare non-power-of-two source to a repeatable GL texture.
+            int w = 1, h = 1;
+            while (w < img.width && w < 512) w *= 2;
+            while (h < img.height && h < 512) h *= 2;
+            if (w != img.width || h != img.height)
+            {
+                std::vector<u8> pixels(w*h);
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        pixels[y*w+x] = img.pixels[(y*img.height/h)*img.width+x*img.width/w];
+                img.width = w; img.height = h; img.pixels.swap(pixels);
+            }
+            map.textures.push_back(std::move(img));
+        }
+        else if (k == "SECTOR")
+        {
+            require(map.sectors.size() < 1024,"Too many sectors");
+            map.sectors.emplace_back();
+            map.sectors.back().id = hexId(r.at(1));
+        }
+        else if (!map.sectors.empty())
+        {
+            Sector& s = map.sectors.back();
+            if (k == "AMBIENT") s.ambient = num(1);
+            else if (k == "PALETTE") s.palette = num(1);
+            else if (k == "CMAP") s.colormap = num(1);
+            else if (k == "GRAVITY") s.gravity = real(1);
+            else if (k == "NAME" && r.size()>1) s.name = r[1];
+            else if (k == "FLOOR" && r.at(1) == "Y") { s.floor = real(2); s.ground = surface(3,true); }
+            else if (k == "CEILING") { s.ceiling = real(2); s.roof = surface(3,true); }
+            else if (k == "FLAGS") s.flags = u32(std::stoul(r.at(1)));
+            else if (k == "X:") s.shape.vtx.push_back({real(1),real(3)});
+            else if (k == "WALL:")
+            {
+                s.shape.edge.push_back({num(3),num(5)});
+                Wall w{};
+                w.id = hexId(r.at(1));
+                w.mid = surface(7); w.top = surface(11); w.bottom = surface(15);
+                w.next = num(23); w.mirror = num(25);
+                w.alternate = num(27); w.alternateMirror = num(29);
+                w.flags = u32(std::stoul(r.at(31)));
+                s.walls.push_back(w);
+            }
+        }
+    });
+    for (auto& s : map.sectors)
+    {
+        require(s.ambient >= 0 && s.ambient < 32 && size_t(s.palette)<map.palettes.size() &&
+                size_t(s.colormap)<map.colormaps.size() && s.shape.vtx.size()>=3 &&
+                s.shape.vtx.size()<=256 && s.walls.size()<=512,"Invalid map sector");
+        for (size_t j = 0; j < s.walls.size(); ++j)
+        {
+            const auto& e = s.shape.edge[j];
+            require(size_t(e.i0)<s.shape.vtx.size() && size_t(e.i1)<s.shape.vtx.size(),"Bad map edge");
+            auto& w = s.walls[j];
+            if (size_t(w.next)>=map.sectors.size() || size_t(w.mirror)>=map.sectors[w.next].walls.size())
+                w.next = -1;
+            if (size_t(w.alternate)>=map.sectors.size() ||
+                size_t(w.alternateMirror)>=map.sectors[w.alternate].walls.size()) w.alternate = -1;
+            if (w.alternate>=0 && (w.next<0 ||
+                std::abs(map.sectors[w.alternate].floor-s.floor)<std::abs(map.sectors[w.next].floor-s.floor)))
+            {
+                std::swap(w.next,w.alternate);
+                std::swap(w.mirror,w.alternateMirror);
+            }
+        }
+        TFE_Polygon::computePolygonBounds(&s.shape);
+        require(TFE_Polygon::computeTriangulation(&s.shape),"Invalid sector polygon");
+    }
+    std::vector<Placement> enemies;
+    rows(path+"/OBJECTS.OBT",[&](const Row& r){
+        if (r.front() != "NAME:") return;
+        const auto& actor = r.at(1);
+        const bool player = actor == "PLAYER";
+        if (!player && (actor.size()<4 || actor.substr(0,3)!="BGY" || actor[3]<'1' || actor[3]>'9')) return;
+        const auto id = hexId(r.at(5));
+        for (size_t i = 0; i < map.sectors.size(); ++i)
+        {
+            auto& s = map.sectors[i];
+            if (s.id != id) continue;
+            Camera p{value(r.at(7)),s.floor,value(r.at(11)),value(r.at(15)),0};
+            if (player && TFE_Polygon::pointInsidePolygon(&s.shape,{p.x,p.z}))
+            {
+                map.start = int(i);
+                p.y += 5.5f;
+                map.spawn = p;
+            }
+            else if (!player) enemies.push_back({actor.substr(0,4),id,p});
+        }
+    });
+    require(map.start>=0,"No valid player in "+name);
+    std::vector<int> depth(map.sectors.size(),-1);
+    std::queue<int> queue;
+    queue.push(map.start);
+    depth[map.start] = 0;
+    while (!queue.empty())
+    {
+        const int i = queue.front(); queue.pop();
+        const auto& s = map.sectors[i];
+        for (size_t j = 0; j<s.walls.size(); ++j)
+        {
+            const auto& w = s.walls[j];
+            if (w.next < 0 || depth[w.next] >= 0 || (w.flags & 0x800)) continue;
+            const auto& other = map.sectors[w.next];
+            const auto& e = s.shape.edge[j];
+            const auto a = s.shape.vtx[e.i0], b = s.shape.vtx[e.i1];
+            if (std::hypot(a.x-b.x,a.z-b.z)<3.05f || std::abs(other.floor-s.floor)>3 ||
+                std::min(s.ceiling,other.ceiling)-std::max(s.floor,other.floor)<6) continue;
+            depth[w.next] = depth[i]+1;
+            queue.push(w.next);
+        }
+    }
+    for (size_t i=0;i<depth.size();++i)
+        if (depth[i]>=0)
+            for (const auto& actor : enemies)
+                if (map.sectors[i].id==actor.sectorId &&
+                    TFE_Polygon::pointInsidePolygon(&map.sectors[i].shape,{actor.position.x,actor.position.z}))
+                    map.objects.push_back(actor);
+    std::printf("%s: %zu sectors, %zu connected, %zu gunmen, start %d at %.1f %.1f %.1f\n",
+                name.c_str(),map.sectors.size(),depth.size()-std::count(depth.begin(),depth.end(),-1),
+                map.objects.size(),map.start,map.spawn.x,map.spawn.y,map.spawn.z);
+    return map;
+}
+}

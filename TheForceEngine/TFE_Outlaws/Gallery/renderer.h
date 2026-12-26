@@ -18,8 +18,11 @@ class Renderer
     using Material = std::tuple<int, int, int, int, bool>;
     std::map<Material, Batch> world;
     Batch sky;
-    std::vector<Batch> actors, weapons;
-    void geometry(const Level& level);
+    std::vector<Batch> actors, attacks, weapons;
+    int equipped = -1;
+    Camera builtAt{};
+    int builtRoom = -1;
+    void geometry(const Level& level, const Camera& camera, int room);
     void overlay(const Game& game);
     static void uploadSprite(const Level& level, const Sprite& art, Batch& batch);
     Material skyMaterial{};
@@ -29,6 +32,7 @@ class Renderer
 public:
     explicit Renderer(const Level& level);
     void initialize(const Level& level);
+    void release();
     void play(Game& game, int width, int height);
     void render(const Camera& eye, int width, int height) const;
 };

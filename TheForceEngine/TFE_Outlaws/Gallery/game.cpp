@@ -90,7 +90,7 @@ struct Segment
 Game::Game(Level& map, const std::string& dir) : level(map)
 {
     const auto motion = fields(dir+"/AIR.PHY"), james = fields(dir+"/CIDJAMES.ITM");
-    const auto player = fields(dir+"/PLAYER.ITM"), weapon = fields(dir+"/IPISTOL.ITM");
+    const auto player = fields(dir+"/PLAYER.ITM");
     height = player.at("HEIGHT");
     head = james.at("HEAD_HEIGHT");
     radius = james.at("RADIUS");
@@ -103,14 +103,32 @@ Game::Game(Level& map, const std::string& dir) : level(map)
     brake = motion.at("DECEL");
     turnRate = motion.at("BODY_YAW_RATE:");
     pitchRate = motion.at("PITCH_RATE:");
-    ammo = int(player.at("ST_BULL"));
-    capacity = int(weapon.at("SHOT_CAPACITY"));
-    range = weapon.at("RANGE_1");
-    damage = weapon.at("DAMAGE_1");
+    const char* configs[] = {"IPISTOL", "IRIFLE", "ISGUN"};
+    const char* sprites[] = {"IJPISTOL.NWX","IJRIFLE.NWX","IJSHTGUN.NWX"};
+    const int totals[] = {int(player.at("ST_BULL")),int(player.at("ST_CART")),10};
+    const float delays[] = {.4f,.55f,.78f};
+    for (int i=0;i<3;++i)
+    {
+        auto cfg = fields(dir+"/"+configs[i]+".ITM");
+        auto& g = guns[i];
+        g.capacity = int(cfg.at("SHOT_CAPACITY"));
+        g.ammo = totals[i];
+        g.range = cfg.at("RANGE_1");
+        g.damage = cfg.at("DAMAGE_1");
+        g.pellets = int(cfg.at("SHOT_MULTIPLES"));
+        g.spread = cfg.at("SPREAD_1");
+        g.delay = delays[i];
+        check(g.capacity > 0 && g.capacity <= 12 && g.ammo >= g.capacity &&
+              g.pellets >= 1 && g.pellets <= 16 && g.damage > 0 && g.range > 0, "Invalid weapon");
+        for (int j=0;j<6;++j) g.frames.push_back(sprite(dir,sprites[i],j+(i==0 ? 2 : 0)));
+    }
     check(radius >= .5f && radius <= 3 && height > head && divisor >= 1 && speed > 0 &&
-          speed*tick < radius && capacity > 0 && capacity <= 20 && ammo >= capacity,
+          speed*tick < radius,
           "Unsupported Gallery player settings");
     for (const Sector& s : map.sectors) initial.push_back({s.floor,s.ceiling,s.ambient});
+    sector = map.start;
+    eye = map.spawn;
+    if (!map.mission.empty()) roster();
     for (const auto& obj : map.objects)
     {
         check(!obj.name.empty() && obj.name.size() <= 16 &&
@@ -121,13 +139,25 @@ Game::Game(Level& map, const std::string& dir) : level(map)
             if (map.sectors[j].id == obj.sectorId) room = int(j);
         check(room >= 0, "Invalid actor sector");
         const auto item = fields(dir+"/"+obj.name+".ITM");
-        const float hp = item.count("HEALTH") ? item.at("HEALTH") : damage;
-        targets.push_back({room,obj.position,hp,obj.name == "HORSEND",sprite(dir,obj.name+".NWX")});
+        const float hp = item.count("HEALTH") ? item.at("HEALTH") : 2.f;
+        targets.emplace_back();
+        auto& target = targets.back();
+        target.sector = room;
+        target.position = target.home = obj.position;
+        target.health = hp;
+        target.scenery = obj.name == "HORSEND";
+        target.art = sprite(dir,obj.name+".NWX");
+        if (obj.name.compare(0,3,"BGY")==0)
+        {
+            const int type = obj.name[3]-'0';
+            target.attack = sprite(dir,obj.name+".NWX",type <= 3 ? 23 : type <= 6 ? 22 : 6);
+            if (item.count("AGGRESSIVENESS")) target.aggression = item.at("AGGRESSIVENESS");
+        }
         health.push_back(hp);
         if (obj.name == "HORSEND") horseRadius = item.at("RADIUS");
     }
-    for (int i = 2; i <= 7; ++i) pistol.push_back(sprite(dir,"IJPISTOL.NWX",i));
-    readScript(dir+"/GALLERY.INF");
+    if (level.mission.empty()) readScript(dir+"/GALLERY.INF");
+    else objective = int(targets.size());
     reset(map.spawn);
 }
 
@@ -205,12 +235,18 @@ void Game::reset(const Camera& start)
         s.ambient = initial[i].ambient;
         if (TFE_Polygon::pointInsidePolygon(&s.shape,{eye.x,eye.z})) sector = int(i);
     }
-    check(sector >= 0, "Start outside Gallery");
+    if (start.x == level.spawn.x && start.z == level.spawn.z) sector = level.start;
+    check(sector >= 0, "Start outside map");
     for (auto& p : plates) p.second.elapsed = -1;
     for (size_t i = 0; i < targets.size(); ++i)
     {
         targets[i].health = health[i];
-        targets[i].scored = false;
+        auto& t = targets[i];
+        t.scored = t.sees = false;
+        t.position = t.home;
+        t.flash = t.retreat = 0;
+        t.reaction = 1.15f+.22f*(i%4);
+        t.strafe = i%2 ? -1.f : 1.f;
     }
     for (auto& m : motions)
     {
@@ -227,13 +263,20 @@ void Game::reset(const Camera& start)
     paused = finished = false;
     effects = 0;
     hits = opened = 0;
-    rounds = capacity;
-    reserve = ammo-rounds;
+    life = 100;
+    ticks = defeated = 0;
+    random = 17;
+    hurt = 0;
+    cleared = false;
+    gun = -1;
+    for (auto& g : guns) { g.loaded = g.capacity; g.saved = g.ammo-g.capacity; }
+    select(0);
 }
 
 void Game::animate()
 {
     clock += tick;
+    if (!level.mission.empty()) return;
     auto light = [&](int id, int value) {
         auto& s = level.sectors[id];
         changed |= s.ambient != value;
@@ -296,8 +339,8 @@ void Game::move(float dx, float dz)
     // walls reached through openings, without colliding with disconnected rooms.
     for (int pass = 0; pass < 4; ++pass)
     {
-        int pending[256] = {sector};
-        bool seen[256] = {};
+        int pending[1024] = {sector};
+        bool seen[1024] = {};
         seen[sector] = true;
         bool pushed = false;
         int n = 1;
@@ -354,14 +397,37 @@ void Game::move(float dx, float dz)
     eye.z = p.z;
 }
 
+void Game::select(int slot)
+{
+    if (slot < 0 || slot >= 3 || gun == slot || life <= 0) return;
+    if (gun>=0) { guns[gun].loaded = rounds; guns[gun].saved = reserve; }
+    gun = slot;
+    loading = 0;
+    capacity = guns[gun].capacity;
+    rounds = guns[gun].loaded;
+    reserve = guns[gun].saved;
+}
+
 void Game::fire()
 {
-    effects |= 1u<<Shot;
+    effects |= 1u<<(gun==0 ? Shot : gun==1 ? Rifle : Shotgun);
     --rounds;
-    cooldown = .4f;
-    const float a = eye.yaw*radians, slope = std::tan(eye.pitch*radians);
+    const auto& g = guns[gun];
+    cooldown = g.delay;
+    for (int i=0;i<g.pellets;++i)
+    {
+        const float angle = 6.283185f*i/g.pellets;
+        const float spread = i ? g.spread*.5f : 0;
+        pellet(eye.yaw+spread*std::cos(angle),eye.pitch+spread*std::sin(angle));
+    }
+}
+
+void Game::pellet(float yaw, float pitch)
+{
+    const float a = yaw*radians, slope = std::tan(pitch*radians);
+    const auto& g = guns[gun];
     const Point origin{eye.x,eye.z}, direction{std::sin(a),std::cos(a)};
-    float near = 0, far = range*std::cos(eye.pitch*radians);
+    float near = 0, far = g.range*std::cos(pitch*radians);
     int room = sector;
     for (size_t hop = 0; hop < level.sectors.size(); ++hop)
     {
@@ -377,18 +443,29 @@ void Game::fire()
                 exit = &s.walls[i];
             }
         }
+        Target* struck = nullptr;
+        float closest = limit;
         for (auto& target : targets)
         {
             if (target.scenery || target.health <= 0 || target.sector != room) continue;
             const auto& pos = target.position;
             const Point offset{pos.x-eye.x,pos.z-eye.z};
             const float distance = dot(direction,offset);
-            if (distance < near || distance >= limit) continue;
-            const auto& art = target.art;
+            if (distance < near || distance >= closest) continue;
+            const auto& art = target.pose();
             const int x = int(std::floor(cross(direction,offset)*16))-art.pivotX;
             const int y = int(std::floor((pos.y-eye.y-slope*distance)*16))-art.pivotY;
             if (x < 0 || x >= art.width || y < 0 || y >= art.height || !art.pixels[y*art.width+x]) continue;
-            target.health -= damage;
+            closest = distance;
+            struck = &target;
+        }
+        if (struck)
+        {
+            auto& target = *struck;
+            target.health -= g.damage;
+            target.retreat = .28f;
+            if (target.health <= 0) ++defeated;
+            if (objective && defeated >= objective) cleared = true;
             feedback = .17f;
             if (!target.scored) ++hits;
             target.scored = true;
@@ -406,7 +483,12 @@ void Game::fire()
 
 void Game::step(const Input& input)
 {
-    if (paused || finished) return;
+    if (paused || finished || life<=0) return;
+    if (cleared && input.use) { finished = true; return; }
+    hurt = std::max(0.f,hurt-tick);
+    ++ticks;
+    think();
+    if (life<=0) return;
     if (input.use)
     {
         for (const Target& t : targets)
@@ -474,15 +556,15 @@ void Game::step(const Input& input)
         loading = std::max(0.f,loading-tick);
         if (!loading)
         {
-            effects |= 1u<<Reload;
+            effects |= 1u<<(gun==0 ? Reload : gun==1 ? Cartridge : Shell);
             ++rounds;
             --reserve;
-            if (rounds < capacity && reserve > 0) loading = .3f;
+            if (rounds < capacity && reserve > 0) loading = gun==2 ? .6f : .3f;
         }
     }
     if (!cooldown && !loading)
     {
-        if (input.reload && rounds < capacity && reserve) loading = .3f;
+        if (input.reload && rounds < capacity && reserve) loading = gun==2 ? .6f : .3f;
         else if (input.fire && rounds > 0) fire();
         else if (input.fire) { effects |= 1u<<Empty; cooldown = .4f; }
     }
@@ -628,5 +710,213 @@ void Game::test()
     reset(level.spawn);
     std::puts("Gallery scripts: 12 plates, 36 actions and bonus gate passed");
     std::puts("Gallery gameplay: movement, doorway, plate, grate, shooting, reload and reset passed");
+}
+}
+
+namespace Gallery
+{
+// Trace from the player through the same horizontal portals used by shots.
+// The shooter must have an unobstructed line to the player's current eye.
+bool Game::sight(const Target& enemy) const
+{
+    const Point origin{eye.x,eye.z};
+    const Point ray{enemy.position.x-eye.x,enemy.position.z-eye.z};
+    int room = sector;
+    float start = 0;
+    for (size_t hop=0; hop<level.sectors.size(); ++hop)
+    {
+        float limit = 1;
+        const Wall* gate = nullptr;
+        const auto& s = level.sectors[room];
+        for (size_t j=0;j<s.walls.size();++j)
+        {
+            const float t = Segment(s,j).exit(origin,ray);
+            if (t >= start && t < limit) { limit = t; gate = &s.walls[j]; }
+        }
+        if (!gate) return room==enemy.sector;
+        if (gate->next<0) return false;
+        const auto& other = level.sectors[gate->next];
+        const float y = eye.y+(enemy.position.y+4.25f-eye.y)*limit;
+        if (y <= std::max(s.floor,other.floor) || y >= std::min(s.ceiling,other.ceiling)) return false;
+        room = gate->next;
+        start = limit+.00001f;
+    }
+    return false;
+}
+
+namespace
+{
+bool clearSpot(const Sector& s, Point p)
+{
+    if (!TFE_Polygon::pointInsidePolygon(&s.shape,{p.x,p.z})) return false;
+    for (size_t i=0;i<s.walls.size();++i)
+    {
+        const Point v = p-Segment(s,i).nearest(p);
+        if (dot(v,v)<1.21f) return false;
+    }
+    return true;
+}
+}
+
+// Build a short firefight around each real story start. Prefer authored actors
+// with clear sightlines. Fill vacant positions inside the spawn polygon.
+void Game::roster()
+{
+    auto candidates = std::move(level.objects);
+    level.objects.clear();
+    auto distance = [&](const Camera& p){return std::hypot(p.x-eye.x,p.z-eye.z);};
+    std::sort(candidates.begin(),candidates.end(),[&](const Placement& a,const Placement& b){
+        return distance(a.position)<distance(b.position);
+    });
+    const auto& s = level.sectors[sector];
+    auto add = [&](const Placement& p,int room) {
+        if (level.objects.size()>=4 || distance(p.position)<9 || distance(p.position)>105) return;
+        for (const auto& other : level.objects)
+            if (std::hypot(p.position.x-other.position.x,p.position.z-other.position.z)<8) return;
+        Target t{};
+        t.position = p.position;
+        t.sector = room;
+        if (clearSpot(level.sectors[room],{p.position.x,p.position.z}) && sight(t))
+            level.objects.push_back(p);
+    };
+    for (const auto& p : candidates)
+        for (size_t i=0;i<level.sectors.size();++i)
+            if (level.sectors[i].id==p.sectorId) add(p,int(i));
+    for (float radius : {32.f,22.f,14.f,10.f,48.f})
+        for (int j=0;j<36 && level.objects.size()<4;++j)
+        {
+            const float angle = (eye.yaw+(j%2 ? 1 : -1)*((j+1)/2)*10)*radians;
+            const float x = eye.x+std::sin(angle)*radius, z = eye.z+std::cos(angle)*radius;
+            const int type = 1+(int(level.objects.size())*2+sector)%9;
+            add({"BGY"+std::to_string(type),s.id,{x,s.floor,z,0,0}},sector);
+        }
+    check(!level.objects.empty(),"No valid encounter in "+level.mission);
+}
+
+void Game::think()
+{
+    // Refresh perception and steering at 15 Hz. Recheck cover at shot time.
+    for (auto& t : targets)
+    {
+        if (t.health <= 0 || t.attack.pixels.empty()) continue;
+        t.flash = std::max(0.f,t.flash-tick);
+        t.retreat = std::max(0.f,t.retreat-tick);
+        if (ticks%8) continue;
+        constexpr float dt = 8*tick;
+        const float dx = eye.x-t.position.x, dz = eye.z-t.position.z;
+        const float dist = std::hypot(dx,dz);
+        t.sees = dist>epsilon && dist<105 && sight(t);
+        if (!t.sees)
+        {
+            t.reaction = std::max(.65f,t.reaction);
+            continue;
+        }
+        t.position.yaw = std::atan2(dx,dz)/radians;
+        if (!level.mission.empty())
+        {
+            const float approach = t.retreat>0 || dist<10 ? -4 : dist>28 ? 5 : 0;
+            const float lateral = t.strafe*(t.retreat>0 ? 6 : 2);
+            const Point dest{t.position.x+(dx*approach-dz*lateral)*dt/dist,
+                             t.position.z+(dz*approach+dx*lateral)*dt/dist};
+            bool free = clearSpot(level.sectors[t.sector],dest);
+            for (const auto& other : targets)
+                if (&other!=&t && other.health>0 &&
+                    std::hypot(other.position.x-dest.x,other.position.z-dest.z)<3) free = false;
+            if (free)
+            {
+                const auto old = t.position;
+                t.position.x = dest.x; t.position.z = dest.z;
+                if (!sight(t)) { t.position = old; free = false; }
+            }
+            if (!free || (ticks%240)==0) t.strafe = -t.strafe;
+        }
+        if (t.retreat>0) continue;
+        t.reaction -= dt;
+        if (t.reaction>0) continue;
+        t.flash = .21f;
+        effects |= 1u<<Shot;
+        random = 1664525u*random+1013904223u;
+        t.reaction = 2.9f-.12f*std::min(t.aggression,8.f)+float(random%45)/50;
+        const int accuracy = int(82-dist*.4f-(std::hypot(vx,vz)>8 ? 25 : 0)-(body<height ? 15 : 0));
+        if (int((random>>16)%100)<accuracy)
+        {
+            life = std::max(0,life-(level.mission.empty() ? 6 : 8));
+            hurt = .27f;
+            if (!life) { effects |= 1u<<Death; return; }
+        }
+        else effects |= 1u<<Miss;
+    }
+}
+}
+
+namespace Gallery
+{
+void Game::combatTest()
+{
+    auto idle = [&](int n) { while (n-- > 0) step({}); };
+    if (level.mission.empty())
+    {
+        reset({-468,0,264,0,0});
+        idle(700);
+        check(life==100,"Incoming fire through closed shutter");
+        select(1);
+        Input fire;
+        fire.fire = true;
+        step(fire);
+        check(rounds==11 && !hits,"Rifle fired through cover");
+        select(2);
+        idle(90);
+        step(fire);
+        check(!rounds && !hits,"Shotgun capacity or cover");
+        Input reload;
+        reload.reload = true;
+        idle(105);
+        step(reload);
+        idle(90);
+        check(rounds==1 && reserve==8,"Shotgun reload");
+        select(1);
+        check(rounds==11,"Lost rifle state");
+        Input walk;
+        walk.forward=1;
+        for (int i=0;i<100;++i) step(walk);
+        idle(600);
+        check(life<100 && life>0,"No return fire in open lane");
+        idle(18000);
+        check(!life,"Player death failed");
+        reset(level.spawn);
+        check(life==100 && gun==0 && !defeated,"Respawn failed");
+        std::puts("Combat: cover, return fire, damage, death, respawn and weapon inventory passed");
+        return;
+    }
+    check(objective>0,"Empty encounter");
+    step({});
+    Input use;
+    use.use = true;
+    step(use);
+    check(!finished,"Skipped live encounter");
+    select(1);
+    // Exercise live steering, trace against the visible sprite and play
+    // through the objective with the same per-tick inputs as the controller.
+    for (int i=0;i<4000 && !cleared && life;i++)
+    {
+        Input action;
+        action.reload = !rounds;
+        for (const auto& t : targets)
+        {
+            if (t.health<=0 || !sight(t)) continue;
+            const float dx=t.position.x-eye.x, dz=t.position.z-eye.z;
+            const float dist=std::hypot(dx,dz);
+            eye.yaw=std::atan2(dx,dz)/radians;
+            eye.pitch=std::atan2(t.position.y+4-eye.y,dist)/radians;
+            action.fire = rounds>0;
+            break;
+        }
+        step(action);
+    }
+    check(cleared && life>0 && !finished,"Combat playthrough failed in "+level.mission+
+        " at "+std::to_string(defeated)+" kills");
+    step(use);
+    check(finished,"Advance not accepted");
+    std::printf("Cleared %s with %d HP\n",level.mission.c_str(),life);
 }
 }

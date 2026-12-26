@@ -22,6 +22,7 @@ struct Surface
 struct Wall
 {
     int next, mirror;
+    int alternate = -1, alternateMirror = -1;
     Surface mid, top, bottom;
     u32 flags, id;
 };
@@ -65,9 +66,12 @@ struct Level
     std::vector<Image> textures, palettes, colormaps;
     std::vector<Placement> objects;
     int start = -1;
+    std::string mission;
     Camera spawn;
     float parallaxU, parallaxV;
 };
 
+std::vector<std::string> story(const std::string& directory);
+Level mission(const std::string& directory, const std::string& name);
 Level load(const std::string& directory);
 }
